@@ -1,12 +1,12 @@
-//! `veil keygen`: write a fresh PKI to disk (keys with mode 0600).
+//! `veil keygen`: write a fresh PKI to disk (keys owner-only, see
+//! `veil_transport::secret_file`).
 
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use veil_proto::is_valid_device_id;
 use veil_transport::pki::{CertAuthority, PemPair};
+use veil_transport::secret_file;
 
 #[derive(Debug)]
 pub struct Options {
@@ -24,22 +24,11 @@ fn write_file(path: &Path, contents: &str, secret: bool, force: bool) -> Result<
             path.display()
         );
     }
-    let mut opts = OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(if secret { 0o600 } else { 0o644 });
-    }
-    let mut f = opts
-        .open(path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    #[cfg(unix)]
     if secret {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        secret_file::write_secret(path, contents.as_bytes())?;
+    } else {
+        secret_file::write_public(path, contents.as_bytes())?;
     }
-    f.write_all(contents.as_bytes())?;
     Ok(())
 }
 

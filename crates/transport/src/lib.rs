@@ -5,6 +5,7 @@
 //! * [`endpoint`] — server/client endpoints producing [`Tunnel`]s.
 //! * [`tunnel`] — datagram data channel plus the control stream.
 //! * [`backoff`] — reconnect delays.
+//! * [`secret_file`] — owner-only private key files on every platform.
 //!
 //! This crate knows nothing about packet devices (see `AGENTS.md` §1).
 
@@ -13,6 +14,7 @@ pub mod endpoint;
 mod error;
 mod identity;
 pub mod pki;
+pub mod secret_file;
 pub mod tls;
 pub mod tunnel;
 

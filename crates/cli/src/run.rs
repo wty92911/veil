@@ -1,18 +1,36 @@
-//! `veil server` / `veil client`: load config, build components, run.
+//! `veil server` / `veil client`: load config, build components, run until
+//! the given token is cancelled. Shared by the console and service hosts.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
-use veil_dataplane::{DeviceError, UtunConfig, UtunDevice};
+use tokio_util::sync::CancellationToken;
+use veil_dataplane::{DeviceError, PRIVILEGE_HINT, TunConfig, TunDevice};
 use veil_node::Assignment;
 use veil_node::client::{ClientNode, DeviceFactory};
 use veil_node::server::{ServerNode, ServerPolicy};
-use veil_proto::config::{ClientConfig, ServerConfig};
+use veil_proto::config::{ClientConfig, InterfaceConfig, ServerConfig};
 use veil_transport::{ClientEndpoint, ServerEndpoint, TlsMaterial};
 
-use crate::shutdown;
+/// Which engine to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Role {
+    /// `veil server`.
+    Server,
+    /// `veil client`.
+    Client,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Client => "client",
+        }
+    }
+}
 
 /// Reads and parses a TOML config file.
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
@@ -21,52 +39,103 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     toml::from_str(&text).with_context(|| format!("parsing config {}", path.display()))
 }
 
-pub async fn server(path: &Path) -> Result<()> {
+/// Validates the config for `role` and loads its TLS material (including the
+/// key-permission check) without touching the network or creating interfaces.
+pub fn check_config(role: Role, path: &Path) -> Result<()> {
+    let tls = match role {
+        Role::Server => {
+            let cfg: ServerConfig = load(path)?;
+            cfg.validate().context("invalid server config")?;
+            cfg.tls
+        }
+        Role::Client => {
+            let cfg: ClientConfig = load(path)?;
+            cfg.validate().context("invalid client config")?;
+            cfg.tls
+        }
+    };
+    TlsMaterial::load(&tls).context("loading TLS material")?;
+    tracing::info!(role = role.as_str(), config = %path.display(), "config OK");
+    Ok(())
+}
+
+pub async fn run_role(role: Role, path: &Path, cancel: CancellationToken) -> Result<()> {
+    tracing::info!(
+        role = role.as_str(),
+        version = env!("CARGO_PKG_VERSION"),
+        "veil starting"
+    );
+    match role {
+        Role::Server => server(path, cancel).await,
+        Role::Client => client(path, cancel).await,
+    }
+}
+
+fn tun_config(
+    address: std::net::Ipv4Addr,
+    prefix_len: u8,
+    mtu: u16,
+    iface: &InterfaceConfig,
+) -> TunConfig {
+    TunConfig {
+        address,
+        prefix_len,
+        mtu,
+        name: iface.name.clone(),
+        driver_path: iface.wintun_dll.clone(),
+    }
+}
+
+async fn server(path: &Path, cancel: CancellationToken) -> Result<()> {
     let cfg: ServerConfig = load(path)?;
     cfg.validate().context("invalid server config")?;
     let tls = TlsMaterial::load(&cfg.tls).context("loading TLS material")?;
-    let device = UtunDevice::create(&UtunConfig {
-        address: cfg.tunnel.address,
-        prefix_len: cfg.tunnel.prefix_len,
-        mtu: cfg.tunnel.mtu,
-        name: None,
-    })
-    .context("creating utun (are you root?)")?;
+    let t = &cfg.tunnel;
+    let device = TunDevice::create(&tun_config(t.address, t.prefix_len, t.mtu, &cfg.interface))
+        .with_context(|| format!("creating tun interface ({PRIVILEGE_HINT})"))?;
     let endpoint = ServerEndpoint::bind(cfg.listen, &tls).context("binding UDP socket")?;
     tracing::info!(listen = %endpoint.local_addr()?, peers = cfg.peers.len(), "server listening");
     let node = ServerNode::new(
         Arc::new(device),
         ServerPolicy::new(cfg.tunnel.clone(), &cfg.peers),
     );
-    node.run(endpoint, shutdown::on_signal()).await?;
+    node.run(endpoint, cancel).await?;
     Ok(())
 }
 
-/// Creates a utun per assignment.
+/// Creates a TUN interface per assignment.
 #[derive(Debug)]
-struct UtunFactory;
+struct TunFactory {
+    iface: InterfaceConfig,
+}
 
-impl DeviceFactory for UtunFactory {
-    type Device = UtunDevice;
+impl DeviceFactory for TunFactory {
+    type Device = TunDevice;
 
-    fn open(&self, a: &Assignment) -> Result<Arc<UtunDevice>, DeviceError> {
-        UtunDevice::create(&UtunConfig {
-            address: a.assigned_ip,
-            prefix_len: a.prefix_len,
-            mtu: a.effective_mtu,
-            name: None,
-        })
+    fn open(&self, a: &Assignment) -> Result<Arc<TunDevice>, DeviceError> {
+        TunDevice::create(&tun_config(
+            a.assigned_ip,
+            a.prefix_len,
+            a.effective_mtu,
+            &self.iface,
+        ))
+        .inspect_err(
+            |e| tracing::error!(error = %e, hint = PRIVILEGE_HINT, "creating tun interface"),
+        )
         .map(Arc::new)
     }
 }
 
-pub async fn client(path: &Path) -> Result<()> {
+async fn client(path: &Path, cancel: CancellationToken) -> Result<()> {
     let cfg: ClientConfig = load(path)?;
     cfg.validate().context("invalid client config")?;
     let tls = TlsMaterial::load(&cfg.tls).context("loading TLS material")?;
     let endpoint = ClientEndpoint::new(cfg.server, &tls).context("binding UDP socket")?;
     tracing::info!(server = %cfg.server, device = %cfg.device_id, "client starting");
-    let node = ClientNode::new(cfg, UtunFactory);
-    node.run(endpoint, shutdown::on_signal()).await?;
+    let factory = TunFactory {
+        iface: cfg.interface.clone(),
+    };
+    let node = ClientNode::new(cfg, factory);
+    node.run(endpoint, cancel).await?;
     Ok(())
 }

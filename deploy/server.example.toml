@@ -15,3 +15,8 @@ keepalive_secs = 15
 [[peers]]
 device_id = "laptop-01"   # must equal the client certificate's SAN
 address   = "10.10.0.2"
+
+# Optional, platform-neutral interface settings.
+# [interface]
+# name = "utun9"                          # macOS: utunN; Windows: adapter name; Linux: ifname
+# wintun_dll = 'C:\Program Files\veil\wintun.dll'   # Windows only; default: next to veil.exe

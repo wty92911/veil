@@ -108,3 +108,19 @@ fn subnet_math() {
     assert!(!is_host_in_subnet(Ipv4Addr::new(10, 10, 0, 0), net, 24));
     assert!(!is_host_in_subnet(Ipv4Addr::new(10, 10, 1, 7), net, 24));
 }
+
+#[test]
+fn interface_section_is_optional_and_validated() {
+    assert_eq!(client().interface, InterfaceConfig::default());
+    let with_iface =
+        format!("{CLIENT}\n[interface]\nname = \"veil 0\"\nwintun_dll = 'C:\\veil\\wintun.dll'\n");
+    let c: ClientConfig = toml::from_str(&with_iface).unwrap();
+    c.validate().unwrap();
+    assert_eq!(c.interface.name.as_deref(), Some("veil 0"));
+    let mut bad = c.clone();
+    bad.interface.name = Some("a/b".into());
+    assert!(bad.validate().is_err());
+    let mut s = server();
+    s.interface.name = Some(String::new());
+    assert!(s.validate().is_err());
+}

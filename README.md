@@ -1,6 +1,12 @@
 # veil
 
-QUIC-based layer-3 tunnel (mTLS + unreliable datagrams), macOS `utun` first.
+QUIC-based layer-3 tunnel (mTLS + unreliable datagrams) for macOS, Windows and Linux.
+
+| platform | interface | run as | verified by |
+| --- | --- | --- | --- |
+| macOS | `utun` | `sudo` / LaunchDaemon (`deploy/*.plist`) | local + CI smoke |
+| Windows | Wintun (`wintun.dll`) | Administrator / Windows service (`veil service`) | CI smoke |
+| Linux | `/dev/net/tun` | `sudo` / `CAP_NET_ADMIN` | CI smoke |
 Design: [`DESIGN.md`](DESIGN.md) · contributor/AI rules: [`AGENTS.md`](AGENTS.md).
 
 ## Quick start
@@ -15,23 +21,42 @@ sudo ./target/release/veil client -c client.toml                # on the client
 ping 10.10.0.1                                                  # from the client
 ```
 
-Copy `pki/ca.crt`, `pki/laptop-01.crt` and `pki/laptop-01.key` (mode 600) to the client.
-Keep `pki/ca.key` offline. Run as a service with the LaunchDaemon templates in `deploy/`.
+Copy `pki/ca.crt`, `pki/laptop-01.crt` and `pki/laptop-01.key` to the client and keep the key
+owner-only (`chmod 600`; on Windows `veil keygen` sets the ACL, otherwise `veil check` prints the
+`icacls` fix). Keep `pki/ca.key` offline. `veil check --role client -c client.toml` validates a
+config and its keys without starting anything.
+
+### Windows
+
+1. Download Wintun from <https://www.wintun.net> and put `wintun.dll` (amd64) next to `veil.exe`
+   (or set `[interface] wintun_dll = 'C:\path\wintun.dll'`).
+2. From an elevated PowerShell:
+
+```powershell
+.\veil.exe service install --role client -c C:\ProgramData\veil\client.toml   # validates, installs, starts
+Get-Content C:\ProgramData\veil\veil-client.log -Wait                       # logs
+.\veil.exe service uninstall --role client                                    # graceful stop + remove
+```
+
+Foreground mode (`veil client -c …` in an elevated console, Ctrl-C to stop) works too.
 
 ## Verify
 
 | command | needs root | what it proves |
 | --- | --- | --- |
 | `just gate` | no | fmt, clippy (pedantic, no panics), all tests incl. loopback end-to-end tunnel, custom gates |
-| `just test-root` | yes | `utun` creation and teardown |
-| `just probe` then `ping 10.10.0.2` | yes | real `utun`, address, route and packet framing |
+| `just test-root` | yes | TUN creation and teardown |
+| `just smoke` (Windows: `scripts/smoke.ps1 -Wintun …`) | yes | real TUN ping via probe; server + client handshake, keepalive, graceful shutdown, no leftovers |
+| `just probe` then `ping 10.10.0.2` | yes | interactive version of the probe check |
+
+CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR.
 
 ## Layout
 
 ```text
 crates/proto      wire formats, control messages, config schema (no IO)
-crates/dataplane  PacketDevice trait, macOS utun, in-memory device, IP helpers
+crates/dataplane  PacketDevice trait, cross-platform TunDevice, in-memory device, IP helpers
 crates/transport  QUIC endpoints, mTLS, datagram tunnel, control stream, keygen, backoff
 crates/node       engine: routing, sessions, keepalive, reconnect, probe
-crates/cli        `veil` binary: keygen / server / client / probe
+crates/cli        `veil` binary: keygen / check / server / client / probe / service (Windows)
 ```

@@ -44,6 +44,36 @@ pub struct TlsPaths {
     pub key: PathBuf,
 }
 
+/// Platform-neutral settings for the local virtual interface.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceConfig {
+    /// Interface name. macOS: must be `utunN`; Windows: adapter name;
+    /// Linux: `ifname`. The OS picks one when unset.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Windows only: path to `wintun.dll` (default: next to the executable /
+    /// DLL search path). Ignored on other platforms.
+    #[serde(default)]
+    pub wintun_dll: Option<PathBuf>,
+}
+
+impl InterfaceConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        if let Some(name) = &self.name {
+            let ok = !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b' '));
+            if !ok {
+                return Err(invalid("interface.name", "1..=64 of [A-Za-z0-9 ._-]"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Server-side tunnel interface settings.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -80,6 +110,9 @@ pub struct ServerConfig {
     pub tls: TlsPaths,
     /// Tunnel interface settings.
     pub tunnel: TunnelConfig,
+    /// Local interface settings.
+    #[serde(default)]
+    pub interface: InterfaceConfig,
     /// Allowed clients.
     #[serde(default)]
     pub peers: Vec<PeerConfig>,
@@ -124,6 +157,9 @@ pub struct ClientConfig {
     /// Reconnect backoff.
     #[serde(default)]
     pub reconnect: ReconnectConfig,
+    /// Local interface settings.
+    #[serde(default)]
+    pub interface: InterfaceConfig,
 }
 
 fn default_mtu() -> u16 {
@@ -198,6 +234,7 @@ impl ServerConfig {
     /// Returns the first violated constraint.
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.tunnel.validate()?;
+        self.interface.validate()?;
         let mut ids = HashSet::new();
         let mut addrs = HashSet::from([self.tunnel.address]);
         for p in &self.peers {
@@ -237,6 +274,7 @@ impl ClientConfig {
             return Err(invalid("server_name", "must not be empty"));
         }
         check_mtu("mtu", self.mtu)?;
+        self.interface.validate()?;
         let r = self.reconnect;
         if r.initial_ms == 0 || r.initial_ms > r.max_ms {
             return Err(invalid("reconnect", "need 0 < initial_ms <= max_ms"));

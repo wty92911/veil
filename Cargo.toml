@@ -40,8 +40,10 @@ rustls-pki-types = { version = "1.16", features = ["std"] }
 rcgen = "0.14"
 time = "0.3"
 x509-parser = "0.18"
-# macOS utun / cross-platform TUN with async support
+# cross-platform TUN (macOS utun, Windows Wintun, Linux tun) with async support
 tun-rs = { version = "2.8", features = ["async"] }
+# Windows service host (SCM integration) for `veil service`
+windows-service = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "deny" # 仅允许在 dataplane/utun 的 FFI 边界局部 allow 并附 SAFETY 注释

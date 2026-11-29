@@ -120,7 +120,7 @@ pub trait PacketDevice: Send + Sync + 'static {
 
 ---
 
-## 3. Mac mini 单机闭环验证方案
+## 3. 单机闭环验证方案（多平台见 §6.3）
 
 ### 3.1 Layer 1：全自动集成测试（无需 `sudo`，CI 可跑）
 
@@ -154,7 +154,7 @@ pub trait PacketDevice: Send + Sync + 'static {
 - **MTU 协商**：`effective_mtu = min(客户端请求, 服务端 tunnel.mtu, max_datagram_size − 1)`，低于 1280 则以 `MtuUnsupported` 拒绝。
 - **会话替换**：同一设备重连时新会话替换旧会话（旧连接以 `Replaced` 关闭），不会出现路由残留。
 - **心跳**：客户端每 `keepalive_secs` 发 Ping，连续 3 个周期无 Pong 判定断线；服务端 3 个周期收不到 Ping 即关闭会话。QUIC 层另有 5s keepalive 与 30s idle timeout。
-- **重连**：指数退避 + ±25% 抖动，握手成功后复位；`IdentityMismatch` / `UnknownDevice` / `UnsupportedVersion` / `MtuUnsupported` 被视为致命错误，直接退出（由 launchd 决定是否重启）。分配不变时复用本地 `utun`。
+- **重连**：指数退避 + ±25% 抖动，握手成功后复位；`IdentityMismatch` / `UnknownDevice` / `UnsupportedVersion` / `MtuUnsupported` 被视为致命错误，直接退出（由 launchd 决定是否重启）。分配不变时复用本地网卡。
 - **控制流接收不可取消**：`ControlReceiver::recv` 不是 cancel-safe 的，因此始终在独立循环中运行，只随整个会话一起被丢弃。
 - **单机 Layer 3**：server 与 client 同机运行会各自安装 `10.10.0.0/24` 路由（第二条报 `File exists`，属预期），本机流量会被内核短路，因此只用于验证握手/建网卡/清理，不用于验证转发；转发由 Layer 1 测试覆盖。
 
@@ -170,3 +170,35 @@ pub trait PacketDevice: Send + Sync + 'static {
    `dataplane` 的 `utun` 封装（IP/路由配置、4 字节头处理），`veil probe` 本地 Ping 冒烟（3.2）。
 4. **M4：完整引擎与鲁棒性**
    `node` 层断线指数退避重连（带抖动与上限）、空闲心跳保活、优雅退出（自动清理路由与网卡）、`LaunchDaemon` plist 模板。
+5. **M5：Windows（并顺带 Linux）**
+   跨平台 `TunDevice`（Wintun）、Windows 私钥 ACL、Windows 服务宿主、三平台 CI（gate + 真实网卡 smoke）。见 §6。
+
+---
+
+## 6. 多平台设计
+
+### 6.1 原则
+
+核心逻辑（`proto` / `transport` 的协议与会话 / `node` 全部）**完全平台无关**；平台差异被压缩到三个「平台边界模块」，其余代码不得出现平台 `cfg`（`scripts/check_gates.sh` 强制）：
+
+| 关注点 | 平台中立接口 | macOS | Windows | Linux |
+| --- | --- | --- | --- | --- |
+| 虚拟网卡 | `dataplane::TunDevice` / `TunConfig`（`tun/options.rs`） | `utun`（名称须为 `utunN`，`tun-rs` 处理 4 字节头） | Wintun（需 `wintun.dll`，可配 `interface.wintun_dll`） | `/dev/net/tun`，`IFF_NO_PI`，关闭 offload |
+| 私钥保护 | `transport::secret_file::{write_secret, check_secret}` | 文件模式 `0600` | `icacls` 设置去继承 DACL（SYSTEM / Administrators / 当前用户），`icacls /save` 读回 SDDL 校验（不依赖 PowerShell）；全部用 SID，不受系统语言影响；无法校验时 fail-closed | 同 macOS |
+| 进程宿主 | `cli::platform` + `run::run_role(role, config, CancellationToken)` | launchd（`deploy/*.plist`），SIGTERM | Windows 服务（`veil service install/uninstall`，SCM Stop/Shutdown → 取消令牌），控制台 Ctrl-C/Close | systemd（待补模板），SIGTERM |
+| 权限提示 | `dataplane::PRIVILEGE_HINT` | `sudo` | 管理员 / 服务 | `sudo` / `CAP_NET_ADMIN` |
+
+配置层面只有一个平台中立的 `[interface]` 段（`name`、`wintun_dll`），平台专属字段在其他平台上被忽略。
+
+### 6.2 Windows 运行模型
+
+- `veil service install --role server|client -c <config>`：先执行与 `veil check` 相同的校验（配置 + 证书 + 私钥 ACL），再注册 `LocalSystem` 自启动服务（失败 10s 后自动重启，最多 3 次/天），日志写入 `%ProgramData%\veil\veil-<role>.log`。
+- 服务命令行为 `veil.exe --log-file … service run --role … --config … --name …`；`service run` 把主线程交给 SCM dispatcher，回调中启动与控制台**完全相同**的 `run_role`。
+- 停止服务 → 取消令牌 → 关闭会话 → 销毁 Wintun 适配器（适配器生命周期与进程句柄绑定，进程被强杀也会被系统回收）。
+
+### 6.3 验证
+
+本地只能验证 macOS；Windows / Linux 以 CI 为准（`.github/workflows/ci.yml`）：
+
+1. **gate**（三平台）：fmt、clippy、全部测试（含 QUIC 回环端到端与 Windows ACL 测试）、自定义门禁。
+2. **smoke**（三平台，真实网卡，runner 自带 sudo / 管理员）：需 root 的单测；`probe` 真实 ping 往返；server + client 握手、心跳、优雅退出、无残留。Windows 额外覆盖服务安装 → 运行 → 卸载全流程，Wintun 包按固定版本 + SHA-256 拉取。

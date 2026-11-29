@@ -17,7 +17,11 @@
   - `dataplane` 禁止感知 QUIC 或 `transport`。
   - `cli` 只做参数解析、配置加载与组装，禁止包含业务逻辑。
 - macOS `utun` 的 4 字节地址族头只能出现在 `dataplane` 的 utun 实现内部。
-- 平台相关代码必须用 `#[cfg(target_os = "macos")]` 隔离，其他平台要能编译通过（可返回 `Unsupported` 错误）。
+- **平台抽象**（macOS / Windows / Linux 共用一套类型，见 `DESIGN.md` §6）：
+  - 平台差异只允许出现在固定的「平台边界模块」中：`dataplane/src/tun/options.rs`（网卡构建选项）、`transport/src/secret_file/{unix,windows}.rs`（私钥权限）、`cli/src/platform/`（信号、服务宿主）。其他代码禁止出现 `#[cfg(target_os = ...)]` / `#[cfg(windows)]` 分支。
+  - 对外只暴露平台中立的类型与配置（`TunDevice` / `TunConfig` / `[interface]`）；平台专属字段必须在文档中注明「仅 X 平台生效，其余忽略」。
+  - 不支持的平台必须能编译通过，并在运行时返回 `Unsupported` 错误。
+  - 新增平台行为必须同时补上 CI 中该平台的 smoke 覆盖（`scripts/smoke.sh` / `scripts/smoke.ps1`）。
 
 ## 2. 代码约束
 
@@ -33,15 +37,16 @@
   - 所有 `tokio::spawn` 必须绑定 `CancellationToken` 或放入 `JoinSet`，禁止孤儿任务。
   - `Mutex` / `RwLock` 严禁跨 `.await` 持有（`clippy::await_holding_lock` 已开启）。
   - 有界 channel 优先；如用无界 channel 必须注释说明为何不会无限增长。
-- **unsafe**：workspace 级 `deny`。仅允许在 `dataplane` 的 FFI 边界局部 `#[allow(unsafe_code)]`，且每个 `unsafe` 块前必须有 `// SAFETY:` 注释（`clippy::undocumented_unsafe_blocks` 强制）。
+- **unsafe**：workspace 级 `deny`。仅允许在 FFI 边界局部 `#[allow(unsafe_code, reason = "...")]`：`dataplane` 的设备 FFI，以及 `cli/src/platform/windows_service.rs` 中由 `define_windows_service!` 生成的 SCM 回调。手写的 `unsafe` 块前必须有 `// SAFETY:` 注释（`clippy::undocumented_unsafe_blocks` 强制）。
 - **日志**：禁止 `println!` / `eprintln!` / `dbg!`，统一用 `tracing`；仅 `cli` 中面向用户的输出（如 `keygen` 结果）可局部 allow。
-- **密钥材料**：私钥、证书路径不得打印到 `info!` 以上日志；私钥内容永远不得打印。
+- **密钥材料**：私钥、证书路径不得打印到 `info!` 以上日志；私钥内容永远不得打印。私钥文件只能通过 `veil_transport::secret_file` 写入与校验。
 
 ## 3. 测试要求
 
 - `proto` 的每个编解码函数必须有往返测试与畸形输入测试（截断、长度越界、未知类型）。
 - 网络相关测试只绑定 `127.0.0.1:0`，禁止固定端口。
-- 需要 `sudo` 的测试必须 `#[ignore]` 并在文档注释中说明运行方式，`cargo test --workspace` 必须无需 root 即可全绿。
+- 需要 `sudo` / 管理员的测试必须 `#[ignore]` 并在文档注释中说明运行方式，`cargo test --workspace` 必须无需 root 即可全绿。
+- CI（`.github/workflows/ci.yml`）在 macOS / Windows / Linux 上跑完整 gate 和真实网卡 smoke；本地无法验证的平台代码，以 CI 结果为准，不得在 CI 未通过时宣称完成。
 - 测试中允许 `unwrap` / `expect`（`clippy.toml` 已配置）。
 
 ## 4. 静态检查配置
