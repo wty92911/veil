@@ -110,11 +110,14 @@ async fn wrong_server_name_is_rejected() {
     assert!(c.is_err());
 }
 
-#[test]
-fn loose_key_permissions_rejected() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("veil-perm-{}", std::process::id()));
+fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("veil-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write_material(dir: &std::path::Path) -> veil_proto::config::TlsPaths {
+    use veil_transport::secret_file::{write_public, write_secret};
     let ca = CertAuthority::generate("test ca", 1).unwrap();
     let leaf = ca.issue_client("laptop-01", 1).unwrap();
     let paths = veil_proto::config::TlsPaths {
@@ -122,15 +125,65 @@ fn loose_key_permissions_rejected() {
         cert: dir.join("c.crt"),
         key: dir.join("c.key"),
     };
-    std::fs::write(&paths.ca_cert, &ca.pem().cert_pem).unwrap();
-    std::fs::write(&paths.cert, &leaf.cert_pem).unwrap();
-    std::fs::write(&paths.key, &leaf.key_pem).unwrap();
-    std::fs::set_permissions(&paths.key, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(matches!(
-        TlsMaterial::load(&paths),
-        Err(veil_transport::TransportError::KeyPermissions(_))
-    ));
-    std::fs::set_permissions(&paths.key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    write_public(&paths.ca_cert, ca.pem().cert_pem.as_bytes()).unwrap();
+    write_public(&paths.cert, leaf.cert_pem.as_bytes()).unwrap();
+    write_secret(&paths.key, leaf.key_pem.as_bytes()).unwrap();
+    paths
+}
+
+/// Grants read access to a broad group, the classic mistake.
+fn open_up(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let ok = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-5-32-545:R"])
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "icacls grant failed");
+    }
+}
+
+#[test]
+fn secret_written_by_us_loads_and_opened_up_key_is_rejected() {
+    let dir = temp_dir("perm");
+    let paths = write_material(&dir);
+    TlsMaterial::load(&paths).unwrap();
+    open_up(&paths.key);
+    let err = TlsMaterial::load(&paths).unwrap_err();
+    assert!(
+        matches!(err, veil_transport::TransportError::KeyPermissions { .. }),
+        "{err}"
+    );
+    // Re-writing through write_secret tightens the existing file again.
+    let pem = std::fs::read(&paths.key).unwrap();
+    veil_transport::secret_file::write_secret(&paths.key, &pem).unwrap();
     TlsMaterial::load(&paths).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn graceful_peer_close_is_reported_as_orderly() {
+    let ca = CertAuthority::generate("test ca", 1).unwrap();
+    let srv = server(&ca);
+    let addr = srv.local_addr().unwrap();
+    let tls = material(&ca, &ca.issue_client("laptop-01", 1).unwrap());
+    let client = ClientEndpoint::new(addr, &tls).unwrap();
+    let (c, s) = tokio::join!(client.connect(addr, SERVER_NAME), accept(&srv));
+    let (c, s) = (c.unwrap(), s.unwrap());
+    let (mut ctx, _crx) = c.open_control().await.unwrap();
+    ctx.send(&ControlMessage::Ping(1)).await.unwrap();
+    let (_stx, mut srx) = s.accept_control().await.unwrap();
+    assert_eq!(srx.recv().await.unwrap(), Some(ControlMessage::Ping(1)));
+
+    c.close(veil_transport::CloseCode::Shutdown, "bye");
+    let read_err = srx.recv().await.unwrap_err();
+    assert!(read_err.is_orderly_close(), "{read_err:?}");
+    assert!(s.recv_frame().await.unwrap_err().is_orderly_close());
 }

@@ -38,24 +38,6 @@ fn read(path: &Path) -> Result<Vec<u8>, TransportError> {
     })
 }
 
-#[cfg(unix)]
-fn check_key_permissions(path: &Path) -> Result<(), TransportError> {
-    use std::os::unix::fs::PermissionsExt;
-    let meta = std::fs::metadata(path).map_err(|source| TransportError::ReadFile {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Err(TransportError::KeyPermissions(path.to_path_buf()));
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn check_key_permissions(_path: &Path) -> Result<(), TransportError> {
-    Ok(())
-}
-
 fn parse_certs(
     what: &'static str,
     pem: &[u8],
@@ -80,12 +62,12 @@ fn provider() -> Arc<CryptoProvider> {
 }
 
 impl TlsMaterial {
-    /// Loads PEM files, enforcing `0600`-style permissions on the key.
+    /// Loads PEM files, refusing keys other users can read (see [`crate::secret_file`]).
     ///
     /// # Errors
     /// Fails on unreadable files, loose key permissions or invalid PEM.
     pub fn load(paths: &TlsPaths) -> Result<Self, TransportError> {
-        check_key_permissions(&paths.key)?;
+        crate::secret_file::check_secret(&paths.key)?;
         let ca = read(&paths.ca_cert)?;
         let cert = read(&paths.cert)?;
         let key = read(&paths.key)?;

@@ -141,6 +141,7 @@ pub fn client_config(server: SocketAddr, device_id: &str) -> ClientConfig {
             initial_ms: 50,
             max_ms: 200,
         },
+        interface: veil_proto::config::InterfaceConfig::default(),
     }
 }
 

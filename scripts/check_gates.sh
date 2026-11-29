@@ -51,9 +51,16 @@ for manifest in "$ROOT"/crates/*/Cargo.toml; do
     fi
 done
 
-# --- 4. no unsafe outside dataplane ---
+# --- 4. no hand-written unsafe outside dataplane ---
 if grep -rn --include='*.rs' -E '\bunsafe\b' "$ROOT/crates" | grep -v '^'"$ROOT"'/crates/dataplane/' ; then
     err "unsafe code is only allowed in crates/dataplane"
+fi
+
+# --- 5. platform cfg only in platform boundary modules (AGENTS.md §1) ---
+PLATFORM_BOUNDARY='/crates/(dataplane/src/tun/|transport/src/secret_file|cli/src/platform/|cli/src/main\.rs)'
+if grep -rnE --include='*.rs' '#!?\[cfg(_attr)?\(.*\b(target_os|windows|unix|target_family)\b' "$ROOT"/crates/*/src \
+        | grep -vE "$PLATFORM_BOUNDARY"; then
+    err "platform-specific cfg outside the platform boundary modules"
 fi
 
 if (( fail )); then

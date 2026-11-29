@@ -16,9 +16,22 @@ pub enum TransportError {
         /// Underlying error.
         source: std::io::Error,
     },
-    /// Private key file is readable by group/others.
-    #[error("private key {0} must not be accessible by group/others (chmod 600)")]
-    KeyPermissions(PathBuf),
+    /// Private key file is accessible by other users.
+    #[error("private key {path} is accessible by other users; fix: {fix}")]
+    KeyPermissions {
+        /// Offending path.
+        path: PathBuf,
+        /// Platform-specific command that fixes it.
+        fix: String,
+    },
+    /// Key permissions could not be determined (fails closed).
+    #[error("cannot verify permissions of {path}: {detail}")]
+    PermissionCheck {
+        /// Offending path.
+        path: PathBuf,
+        /// Underlying failure.
+        detail: String,
+    },
     /// PEM content could not be parsed.
     #[error("invalid PEM in {what}: {detail}")]
     Pem {
@@ -70,13 +83,19 @@ impl TransportError {
     /// rather than a failure.
     #[must_use]
     pub fn is_orderly_close(&self) -> bool {
-        matches!(
-            self,
-            Self::Connection(
+        let orderly = |e: &quinn::ConnectionError| {
+            matches!(
+                e,
                 quinn::ConnectionError::ApplicationClosed(_)
                     | quinn::ConnectionError::LocallyClosed
             )
-        )
+        };
+        match self {
+            Self::Connection(e)
+            | Self::Read(quinn::ReadError::ConnectionLost(e))
+            | Self::Write(quinn::WriteError::ConnectionLost(e)) => orderly(e),
+            _ => false,
+        }
     }
 }
 

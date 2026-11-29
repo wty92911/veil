@@ -12,3 +12,8 @@ key     = "/usr/local/etc/veil/pki/laptop-01.key"  # must be chmod 600
 [reconnect]
 initial_ms = 500
 max_ms     = 30000
+
+# Optional, platform-neutral interface settings.
+# [interface]
+# name = "utun9"                          # macOS: utunN; Windows: adapter name; Linux: ifname
+# wintun_dll = 'C:\Program Files\veil\wintun.dll'   # Windows only; default: next to veil.exe

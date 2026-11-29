@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Pinned Wintun release (https://www.wintun.net) used by the Windows smoke test.
+  WINTUN_URL: https://www.wintun.net/builds/wintun-0.14.1.zip
+  WINTUN_SHA256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --workspace --locked
+      - name: custom gates
+        shell: bash
+        run: ./scripts/check_gates.sh
+
+  smoke:
+    name: smoke (${{ matrix.os }}, real TUN)
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: build
+        run: cargo build -p veil-cli --locked
+      - name: root-only unit tests
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          bin=$(cargo test -p veil-dataplane --lib --no-run --locked --message-format=json 2>/dev/null \
+            | grep -o '"executable":"[^"]*"' | head -1 | cut -d'"' -f4)
+          sudo "$bin" --ignored
+      - name: smoke (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/smoke.sh target/debug/veil
+      - name: fetch Wintun
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'wintun.zip'
+          Invoke-WebRequest $env:WINTUN_URL -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:WINTUN_SHA256) { throw "wintun checksum mismatch: $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'wintun\bin\amd64\wintun.dll') target\debug\wintun.dll
+      - name: root-only unit tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $json = cargo test -p veil-dataplane --lib --no-run --locked --message-format=json 2>$null
+          $bin = ($json | ConvertFrom-Json -ErrorAction SilentlyContinue |
+            Where-Object { $_.executable } | Select-Object -First 1).executable
+          Copy-Item target\debug\wintun.dll (Split-Path $bin)
+          & $bin --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke.ps1 -Wintun target\debug\wintun.dll
