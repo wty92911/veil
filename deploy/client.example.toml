@@ -1,0 +1,14 @@
+# veil client config.
+server      = "203.0.113.10:4433"
+server_name = "veil-server"   # must match `veil keygen --server-name`
+device_id   = "laptop-01"     # must match this client's certificate
+mtu         = 1280
+
+[tls]
+ca_cert = "/usr/local/etc/veil/pki/ca.crt"
+cert    = "/usr/local/etc/veil/pki/laptop-01.crt"
+key     = "/usr/local/etc/veil/pki/laptop-01.key"  # must be chmod 600
+
+[reconnect]
+initial_ms = 500
+max_ms     = 30000

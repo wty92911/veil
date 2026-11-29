@@ -1,0 +1,17 @@
+# veil server config. Validate with: veil server -c server.toml (fails fast on errors)
+listen = "0.0.0.0:4433"
+
+[tls]
+ca_cert = "/usr/local/etc/veil/pki/ca.crt"
+cert    = "/usr/local/etc/veil/pki/server.crt"
+key     = "/usr/local/etc/veil/pki/server.key"   # must be chmod 600
+
+[tunnel]
+address        = "10.10.0.1"
+prefix_len     = 24
+mtu            = 1280   # inner MTU; 1280 avoids fragmentation on 1500-byte paths
+keepalive_secs = 15
+
+[[peers]]
+device_id = "laptop-01"   # must equal the client certificate's SAN
+address   = "10.10.0.2"

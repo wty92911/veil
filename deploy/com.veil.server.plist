@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  veil server LaunchDaemon (runs as root: utun creation requires it).
+  Install:
+    sudo cp target/release/veil /usr/local/bin/veil
+    sudo mkdir -p /usr/local/etc/veil && sudo cp server.toml /usr/local/etc/veil/
+    sudo cp deploy/com.veil.server.plist /Library/LaunchDaemons/
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.veil.server.plist
+  Uninstall:
+    sudo launchctl bootout system/com.veil.server
+  launchd sends SIGTERM on stop; veil closes sessions and the kernel removes
+  the utun interface and its routes when the process exits.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.veil.server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/veil</string>
+        <string>server</string>
+        <string>--config</string>
+        <string>/usr/local/etc/veil/server.toml</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>VEIL_LOG</key>
+        <string>info</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ExitTimeOut</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>/var/log/veil-server.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/veil-server.log</string>
+</dict>
+</plist>

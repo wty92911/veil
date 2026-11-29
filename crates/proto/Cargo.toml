@@ -1,0 +1,19 @@
+[package]
+name = "veil-proto"
+description = "Wire formats, control messages, error codes and config schema for veil (no IO)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+
+[lints]
+workspace = true

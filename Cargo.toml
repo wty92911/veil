@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# internal
+veil-proto = { path = "crates/proto" }
+veil-dataplane = { path = "crates/dataplane" }
+veil-transport = { path = "crates/transport" }
+veil-node = { path = "crates/node" }
+
+# async runtime + structured cancellation
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+# zero-copy packet buffers
+bytes = "1.12"
+# library error enums
+thiserror = "2"
+# cli-only error aggregation
+anyhow = "1"
+# structured logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+# config + cli
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+clap = { version = "4.6", features = ["derive", "env"] }
+# QUIC transport + TLS (pure Rust, ring provider, no OpenSSL)
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+rustls-pki-types = { version = "1.16", features = ["std"] }
+# certificate generation (keygen) and peer-certificate identity extraction
+rcgen = "0.14"
+time = "0.3"
+x509-parser = "0.18"
+# macOS utun / cross-platform TUN with async support
+tun-rs = { version = "2.8", features = ["async"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny" # 仅允许在 dataplane/utun 的 FFI 边界局部 allow 并附 SAFETY 注释
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"   # 强制走 tracing，仅 cli 局部 allow
+print_stderr = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
