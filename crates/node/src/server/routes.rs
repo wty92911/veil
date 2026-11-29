@@ -2,15 +2,23 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
+use std::time::SystemTime;
 
 use veil_transport::Tunnel;
+
+use crate::stats::Stats;
 
 /// A live session reachable at a tunnel address.
 #[derive(Debug, Clone)]
 pub(crate) struct Route {
     pub(crate) tunnel: Tunnel,
     pub(crate) mtu: u16,
+    /// This session's own traffic counters.
+    pub(crate) stats: Arc<Stats>,
+    pub(crate) connected_at: SystemTime,
+    /// Platform string from the handshake (may be empty).
+    pub(crate) client_info: Arc<str>,
 }
 
 /// Concurrent routing table. Locks are never held across `.await`.
@@ -52,6 +60,18 @@ impl RouteTable {
         match self.inner.read() {
             Ok(map) => map.len(),
             Err(poisoned) => poisoned.into_inner().len(),
+        }
+    }
+
+    /// Copy of every live route.
+    pub(crate) fn all(&self) -> Vec<(Ipv4Addr, Route)> {
+        match self.inner.read() {
+            Ok(map) => map.iter().map(|(a, r)| (*a, r.clone())).collect(),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .iter()
+                .map(|(a, r)| (*a, r.clone()))
+                .collect(),
         }
     }
 

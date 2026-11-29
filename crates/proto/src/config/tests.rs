@@ -124,3 +124,101 @@ fn interface_section_is_optional_and_validated() {
     s.interface.name = Some(String::new());
     assert!(s.validate().is_err());
 }
+
+fn tunnel() -> TunnelConfig {
+    server().tunnel
+}
+
+fn peer(id: &str, last: u8, name: Option<&str>) -> PeerConfig {
+    PeerConfig {
+        device_id: id.into(),
+        address: Ipv4Addr::new(10, 10, 0, last),
+        name: name.map(Into::into),
+    }
+}
+
+#[test]
+fn peer_names_parse_and_validate() {
+    let s: ServerConfig = toml::from_str(&SERVER.replace(
+        "address = \"10.10.0.2\"",
+        "address = \"10.10.0.2\"\nname = \"Mac mini 客厅\"",
+    ))
+    .unwrap();
+    s.validate().unwrap();
+    assert_eq!(s.peers[0].name.as_deref(), Some("Mac mini 客厅"));
+    for bad in ["", " padded", "tab\tinside", &"x".repeat(65)] {
+        let err = validate_peers(&tunnel(), &[peer("a", 2, Some(bad))]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ConfigError::Invalid {
+                    field: "peers.name",
+                    ..
+                }
+            ),
+            "{bad:?}"
+        );
+    }
+    assert!(is_valid_label(&"名".repeat(64)));
+}
+
+#[test]
+fn validate_peers_explains_address_conflicts() {
+    let t = tunnel();
+    let msg = |peers: &[PeerConfig]| validate_peers(&t, peers).unwrap_err().to_string();
+    assert!(msg(&[peer("a", 1, None)]).contains("server address"));
+    assert!(msg(&[peer("a", 2, None), peer("b", 2, None)]).contains("already assigned"));
+    assert!(msg(&[peer("a", 2, None), peer("a", 3, None)]).contains("duplicate a"));
+    validate_peers(&t, &[peer("a", 2, None), peer("b", 3, Some("B"))]).unwrap();
+}
+
+#[test]
+fn next_free_address_skips_server_and_peers() {
+    let t = tunnel();
+    assert_eq!(
+        next_free_address(&t, &[]),
+        Some(Ipv4Addr::new(10, 10, 0, 2))
+    );
+    let peers = [peer("a", 2, None), peer("b", 3, None)];
+    assert_eq!(
+        next_free_address(&t, &peers),
+        Some(Ipv4Addr::new(10, 10, 0, 4))
+    );
+    let small = TunnelConfig {
+        prefix_len: 30,
+        ..t
+    };
+    // /30 has hosts .1 (server) and .2 only.
+    assert_eq!(next_free_address(&small, &[peer("a", 2, None)]), None);
+}
+
+#[test]
+fn admin_section_access_rules() {
+    let with = |admin: &str| -> Result<(), ConfigError> {
+        toml::from_str::<ServerConfig>(&format!("{SERVER}\n[admin]\n{admin}\n"))
+            .unwrap()
+            .validate()
+    };
+    with("listen = \"127.0.0.1:8080\"").unwrap();
+    with("listen = \"[::1]:8080\"").unwrap();
+    with("listen = \"0.0.0.0:8080\"\ntoken = \"0123456789abcdef\"").unwrap();
+    let field = |r: Result<(), ConfigError>| match r.unwrap_err() {
+        ConfigError::Invalid { field, .. } => field,
+    };
+    assert_eq!(field(with("listen = \"0.0.0.0:8080\"")), "admin.token");
+    assert_eq!(
+        field(with("listen = \"127.0.0.1:8080\"\ntoken = \"short\"")),
+        "admin.token"
+    );
+    assert_eq!(
+        field(with(
+            "listen = \"127.0.0.1:8080\"\ntoken = \"has space 0123456789\""
+        )),
+        "admin.token"
+    );
+    let cfg: ServerConfig = toml::from_str(&format!(
+        "{SERVER}\n[admin]\nlisten = \"0.0.0.0:1\"\ntoken = \"supersecret-token-x\"\n"
+    ))
+    .unwrap();
+    assert!(!format!("{cfg:?}").contains("supersecret"));
+}

@@ -10,6 +10,13 @@ fn samples() -> Vec<ControlMessage> {
             version: 1,
             device_id: "laptop-01".into(),
             requested_mtu: 1280,
+            client_info: String::new(),
+        }),
+        ControlMessage::HandshakeReq(HandshakeReq {
+            version: 1,
+            device_id: "mac-mini".into(),
+            requested_mtu: 1400,
+            client_info: "macos/aarch64 veil 0.1.0".into(),
         }),
         ControlMessage::HandshakeResp(HandshakeResp {
             assigned_ip: Ipv4Addr::new(10, 10, 0, 2),
@@ -58,10 +65,18 @@ fn every_truncation_of_every_body_fails() {
         let enc = msg.encode();
         let body = &enc[LEN_PREFIX..];
         for cut in 0..body.len() {
-            assert!(
-                ControlMessage::decode_body(&body[..cut]).is_err(),
-                "{msg:?} cut at {cut} decoded"
-            );
+            match ControlMessage::decode_body(&body[..cut]) {
+                Err(_) => {}
+                // The only valid prefix: a request cut right before its optional
+                // trailing `client_info`, which is the legacy encoding.
+                Ok(ControlMessage::HandshakeReq(r)) if r.client_info.is_empty() => {
+                    let ControlMessage::HandshakeReq(full) = &msg else {
+                        panic!("{msg:?} cut at {cut} decoded")
+                    };
+                    assert_eq!(cut, body.len() - 1 - full.client_info.len());
+                }
+                Ok(other) => panic!("{msg:?} cut at {cut} decoded as {other:?}"),
+            }
         }
     }
 }
@@ -159,4 +174,49 @@ fn invalid_resp_fields_rejected() {
         ControlMessage::decode_body(&enc[LEN_PREFIX..]),
         Err(DecodeError::InvalidField("keepalive_secs"))
     );
+}
+
+#[test]
+fn handshake_without_client_info_matches_legacy_encoding() {
+    // Legacy body: tag, version, device_id, mtu — nothing after.
+    let mut body = BytesMut::new();
+    body.put_u8(0x01);
+    body.put_u16(1);
+    body.put_u8(3);
+    body.put_slice(b"old");
+    body.put_u16(1280);
+    let dec = ControlMessage::decode_body(&body).unwrap();
+    let ControlMessage::HandshakeReq(req) = &dec else {
+        panic!("{dec:?}")
+    };
+    assert_eq!(req.client_info, "");
+    assert_eq!(&dec.encode()[4..], &body[..]);
+}
+
+#[test]
+fn malformed_client_info_is_rejected() {
+    let base = |info: &[u8]| {
+        let mut body = BytesMut::new();
+        body.put_u8(0x01);
+        body.put_u16(1);
+        body.put_u8(3);
+        body.put_slice(b"dev");
+        body.put_u16(1280);
+        body.put_u8(u8::try_from(info.len()).unwrap());
+        body.put_slice(info);
+        body
+    };
+    let err = |b: BytesMut| ControlMessage::decode_body(&b).unwrap_err();
+    assert_eq!(err(base(b"")), DecodeError::InvalidField("client_info"));
+    assert_eq!(
+        err(base(b"bad\nline")),
+        DecodeError::InvalidField("client_info")
+    );
+    assert!(matches!(
+        err(base(&[b'a'; 65])),
+        DecodeError::TooLong { .. }
+    ));
+    let mut truncated = base(b"abc");
+    truncated.truncate(truncated.len() - 1);
+    assert!(matches!(err(truncated), DecodeError::Truncated { .. }));
 }

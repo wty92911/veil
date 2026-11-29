@@ -8,7 +8,7 @@
 
 ## 1. 架构总览与 Workspace 分层
 
-项目采用 Cargo Workspace，拆分为 5 个职责单一的 Crate。**核心原则：IO、协议、状态机彻底解耦**，核心转发逻辑不需要 `sudo` 也能在单测中跑通。
+项目采用 Cargo Workspace，拆分为 6 个职责单一的 Crate。**核心原则：IO、协议、状态机彻底解耦**，核心转发逻辑不需要 `sudo` 也能在单测中跑通。
 
 ```text
 veil/
@@ -27,20 +27,22 @@ veil/
     ├── dataplane/              # PacketDevice Trait + macOS utun 实现 + IP 头解析 + 内存 Mock 设备
     ├── transport/              # QUIC (quinn + rustls) 服务端/客户端、mTLS、Datagram 收发、重连退避
     ├── node/                   # 核心引擎：桥接 dataplane 与 transport、路由表、心跳、优雅退出
+    ├── admin/                  # 服务端面板：JSON 管理 API + 内嵌 Web UI + 配置回写（见 §7）
     └── cli/                    # 二进制入口：server / client / keygen / probe 子命令
 ```
 
 ### 1.1 依赖方向（只允许自上而下）
 
 ```text
-cli ──► node ──► transport ──► proto
-          │                      ▲
-          └────► dataplane ──────┘
+cli ──► admin ──► node ──► transport ──► proto
+ │                 ▲ │                      ▲
+ └─────────────────┘ └────► dataplane ──────┘
 ```
 
 - `proto`：不依赖 `tokio`、`quinn`、任何 IO 库。
 - `dataplane` 与 `transport` 互不依赖。
 - `node` 是唯一同时认识 `dataplane` 和 `transport` 的地方。
+- `admin` 只通过 `node` 暴露的只读视图与 `set_peers` 工作，不认识 socket / TLS / 网卡。
 - `cli` 只做参数解析、配置加载、组装与日志初始化。
 
 ---
@@ -202,3 +204,43 @@ pub trait PacketDevice: Send + Sync + 'static {
 
 1. **gate**（三平台）：fmt、clippy、全部测试（含 QUIC 回环端到端与 Windows ACL 测试）、自定义门禁。
 2. **smoke**（三平台，真实网卡，runner 自带 sudo / 管理员）：需 root 的单测；`probe` 真实 ping 往返；server + client 握手、心跳、优雅退出、无残留。Windows 额外覆盖服务安装 → 运行 → 卸载全流程，Wintun 包按固定版本 + SHA-256 拉取。
+
+---
+
+## 7. 服务端面板（M6）
+
+### 7.1 目标与边界
+
+在服务端进程内提供一个轻量 Web 面板，聚焦「看清整个网络」与「管住每台设备的身份和地址」：
+
+- **看**：在线数、实时速率、累计流量、运行时长；每台设备的名称、`device_id`、隧道 IP、平台（客户端握手时上报的 `os/arch veil <版本>`）、公网来源地址、QUIC RTT、实时速率与近 60 秒趋势、会话流量、在线时长 / 最后在线时间。
+- **改**：改名（立即生效，不断线）；改 IP（写盘后关闭该设备会话，客户端自动重连拿到新地址并重建网卡）；新增设备条目（地址可自动分配）；移除设备（立即断开，之后握手被 `UnknownDevice` 拒绝）。
+- **不做**：在面板上签发证书（需要 CA 私钥常驻服务器，单独设计）；新设备证书用 `veil keygen --add --out <pki> --clients <id>` 从现有 CA 签发。
+
+### 7.2 结构
+
+| 层 | 内容 |
+| --- | --- |
+| `proto` | `PeerConfig.name`、`[admin]`（`AdminConfig`）、`validate_peers` / `next_free_address`；`HandshakeReq.client_info`（可选尾字段，空则编码与旧版完全一致，旧客户端可直接连新服务端） |
+| `transport` | `Tunnel::rtt()`；关闭码 `Reconfigured(5)` / `Revoked(6)`；`CertAuthority::from_pem` |
+| `node` | `PeerTable`（运行时可替换的对端表）、每会话 `Stats`（含字节数，热路径仅多两次原子加）、`ServerNode::{view, peers, set_peers}`；握手后复查对端表，消除「协商与改 IP 并发」的竞态 |
+| `admin` | axum 路由：`GET /api/network`、`POST /api/devices`、`PATCH/DELETE /api/devices/{id}`；静态页面编译期内嵌（无前端构建链）；`ConfigStore` 用 `toml_edit` 只改写 `[[peers]]`，保留注释与格式，原地写入以保留文件属主/权限/ACL |
+| `cli` | `[admin]` 存在时与引擎同生共死地启动面板 |
+
+编辑流程（单把异步锁串行化）：读当前表 → 修改 → `validate_peers` → **先写盘** → `set_peers` 生效。写盘失败则运行态不变，保证文件永远不落后于运行态。
+
+### 7.3 访问控制
+
+- `[admin] listen` 为回环地址时可不设 token；非回环地址**必须**设 `token`（≥16 字符，配置校验强制）。
+- 有 token：`/api/*` 需 `Authorization: Bearer <token>`（常量时间比较）；静态资源公开（不含数据），页面遇到 401 弹出登录框，token 存于浏览器 `localStorage`。
+- 所有 `/api/*` 还需 `X-Veil-Request: 1` 头：跨站请求无法在不经 CORS 预检的情况下携带自定义头，而服务端从不批准预检 → 防 CSRF。
+- 无 token（仅回环）时，额外校验 `Host` 必须是回环地址 → 防 DNS rebinding。
+- 严格 CSP（`default-src 'none'`，仅允许同源脚本/样式），页面所有不可信文本均通过 `textContent` 写入。
+- 面板走明文 HTTP，适用于可信局域网；跨公网访问请经由隧道（`http://10.10.0.1:<port>`）。
+
+### 7.4 验证
+
+- `proto`：名称 / `[admin]` / `validate_peers` / `client_info` 编解码（含与旧编码兼容、截断、超长、非法字符）。
+- `node/tests/admin.rs`（真实 QUIC 回环）：视图中的会话流量与平台、改名不断线、改 IP 后客户端以新地址重连并转发、移除后客户端被拒绝退出、非法表无副作用。
+- `admin/tests/api.rs`：回环模式防 CSRF / DNS rebinding、token 模式鉴权、增删改的持久化与生效、各类非法输入的状态码、写盘失败时运行态不变；`store` 单测验证注释保留与权限不变。
+- smoke（三平台真实网卡）：面板页面可访问、API 显示在线会话、缺少 `X-Veil-Request` 返回 403、改名经 API 写回 `server.toml` 且 `veil check` 仍通过。

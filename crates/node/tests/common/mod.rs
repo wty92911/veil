@@ -75,6 +75,7 @@ pub fn policy(keepalive_secs: u16) -> ServerPolicy {
         &[PeerConfig {
             device_id: DEVICE.into(),
             address: CLIENT_IP,
+            name: None,
         }],
     )
 }

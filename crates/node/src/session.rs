@@ -12,7 +12,7 @@ use veil_proto::DataFrame;
 use veil_transport::{SendFrameError, Tunnel};
 
 use crate::error::NodeError;
-use crate::stats::{Stats, bump};
+use crate::stats::Meter;
 
 /// Forwards frames from `tunnel` into `device` until either side fails.
 ///
@@ -23,35 +23,36 @@ pub(crate) async fn tunnel_to_device<D: PacketDevice>(
     device: &D,
     mtu: u16,
     expect_src: Option<Ipv4Addr>,
-    stats: &Stats,
+    meter: Meter<'_>,
 ) -> Result<(), NodeError> {
     loop {
         let datagram = tunnel.recv_frame().await?;
         let Ok(DataFrame::IpPacket(packet)) = DataFrame::decode(&datagram) else {
-            bump(&stats.dropped_malformed);
+            meter.drop(|s| &s.dropped_malformed);
             tracing::trace!("dropping undecodable frame");
             continue;
         };
         if packet.len() > usize::from(mtu) {
-            bump(&stats.dropped_too_large);
+            meter.drop(|s| &s.dropped_too_large);
             continue;
         }
         if let Some(src) = expect_src {
             match inspect(&packet) {
                 Some(info) if info.src == IpAddr::V4(src) => {}
                 Some(_) => {
-                    bump(&stats.dropped_spoofed);
+                    meter.drop(|s| &s.dropped_spoofed);
                     tracing::trace!("dropping spoofed packet");
                     continue;
                 }
                 None => {
-                    bump(&stats.dropped_malformed);
+                    meter.drop(|s| &s.dropped_malformed);
                     continue;
                 }
             }
         }
+        let len = packet.len();
         device.send_packet(packet).await?;
-        bump(&stats.rx_packets);
+        meter.rx(len);
     }
 }
 
@@ -60,11 +61,11 @@ pub(crate) async fn device_to_tunnel<D: PacketDevice>(
     device: &D,
     tunnel: &Tunnel,
     mtu: u16,
-    stats: &Stats,
+    meter: Meter<'_>,
 ) -> Result<(), NodeError> {
     loop {
         let packet = device.recv_packet().await?;
-        forward_packet(tunnel, &packet, mtu, stats)?;
+        forward_packet(tunnel, &packet, mtu, meter)?;
     }
 }
 
@@ -74,22 +75,22 @@ pub(crate) fn forward_packet(
     tunnel: &Tunnel,
     packet: &Bytes,
     mtu: u16,
-    stats: &Stats,
+    meter: Meter<'_>,
 ) -> Result<(), NodeError> {
     if packet.is_empty() {
         return Ok(());
     }
     if packet.len() > usize::from(mtu) {
-        bump(&stats.dropped_too_large);
+        meter.drop(|s| &s.dropped_too_large);
         return Ok(());
     }
     match tunnel.send_frame(DataFrame::encode_ip(packet)) {
         Ok(()) => {
-            bump(&stats.tx_packets);
+            meter.tx(packet.len());
             Ok(())
         }
         Err(SendFrameError::TooLarge) => {
-            bump(&stats.dropped_too_large);
+            meter.drop(|s| &s.dropped_too_large);
             Ok(())
         }
         Err(SendFrameError::Unsupported) => Err(NodeError::Protocol("datagrams unavailable")),

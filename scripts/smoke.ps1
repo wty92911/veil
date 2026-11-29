@@ -4,7 +4,8 @@
   Real-interface smoke test for Windows (run as Administrator).
   1. `veil probe`: Wintun adapter + ping round trip.
   2. `veil service install` for server and client: SCM start, mTLS handshake,
-     address assignment, keepalive, then `service uninstall`: graceful stop,
+     address assignment, keepalive, dashboard API (live session, rename
+     persisted to server.toml), then `service uninstall`: graceful stop,
      adapters removed.
 .EXAMPLE
   ./scripts/smoke.ps1 -Wintun C:\wintun\bin\amd64\wintun.dll
@@ -95,6 +96,8 @@ keepalive_secs = 2
 [[peers]]
 device_id = "laptop-01"
 address = "10.10.0.2"
+[admin]
+listen = "127.0.0.1:47480"
 "@ | Set-Content -Encoding utf8NoBOM "$work\server.toml"
 @"
 server = "127.0.0.1:47443"
@@ -118,6 +121,21 @@ Wait-Log $cliLog 'interface ready' 30
 Start-Sleep -Seconds 4   # several keepalive rounds
 if (Select-String -Path $srvLog, $cliLog -Pattern 'keepalive timeout' -SimpleMatch -Quiet) { Fail "keepalive failed" }
 if ((Get-TunnelAddrs).Count -lt 2) { Fail "expected two tunnel adapters, got: $((Get-TunnelAddrs).IPAddress)" }
+
+Write-Host "== dashboard"
+$api = 'http://127.0.0.1:47480/api'
+$hdr = @{ 'X-Veil-Request' = '1' }
+$page = Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:47480/'
+if ($page.Content -notmatch '<title>veil</title>') { Fail "dashboard page not served" }
+$net = Invoke-RestMethod -Headers $hdr "$api/network"
+if (-not $net.devices[0].online) { Fail "dashboard does not show the session" }
+try { Invoke-RestMethod "$api/network" | Out-Null; Fail "API without X-Veil-Request was allowed" }
+catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { Fail "expected 403, got $($_.Exception.Message)" } }
+$dev = Invoke-RestMethod -Method Patch -Headers $hdr -ContentType 'application/json' `
+    -Body '{"name":"Smoke laptop"}' "$api/devices/laptop-01"
+if ($dev.name -ne 'Smoke laptop') { Fail "rename via API failed" }
+if (-not (Select-String -Path "$work\server.toml" -Pattern 'name = "Smoke laptop"' -SimpleMatch -Quiet)) { Fail "rename not persisted" }
+Invoke-Veil check --role server -c "$work\server.toml"
 
 Invoke-Veil service uninstall --role client
 Wait-Log $srvLog 'session closed' 15

@@ -11,7 +11,7 @@ use veil_transport::{ClientEndpoint, CloseCode, ControlReceiver, ControlSender, 
 use crate::error::NodeError;
 use crate::keepalive::client_keepalive;
 use crate::session::{device_to_tunnel, tunnel_to_device};
-use crate::stats::Stats;
+use crate::stats::{Meter, Stats};
 use crate::{Assignment, HANDSHAKE_TIMEOUT};
 
 /// A tunnel that completed the control handshake.
@@ -20,6 +20,21 @@ pub(crate) struct Established {
     tx: ControlSender,
     rx: ControlReceiver,
     pub(crate) assignment: Assignment,
+}
+
+/// `os/arch veil <version>`, reported to the server for its dashboard.
+fn client_info() -> String {
+    let info = format!(
+        "{}/{} veil {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        env!("CARGO_PKG_VERSION")
+    );
+    if veil_proto::control::is_valid_client_info(&info) {
+        info
+    } else {
+        String::new()
+    }
 }
 
 /// Dials the server and performs the control handshake.
@@ -42,6 +57,7 @@ async fn handshake(
         version: PROTOCOL_VERSION,
         device_id: cfg.device_id.clone(),
         requested_mtu: cfg.mtu,
+        client_info: client_info(),
     };
     tx.send(&ControlMessage::HandshakeReq(req)).await?;
     match rx.recv().await? {
@@ -87,11 +103,15 @@ pub(crate) async fn run_session<D: PacketDevice>(
         assignment,
     } = est;
     let mtu = assignment.effective_mtu;
+    let meter = Meter {
+        node: stats,
+        session: None,
+    };
     let period = Duration::from_secs(u64::from(assignment.keepalive_secs));
     let result = tokio::select! {
         () = cancel.cancelled() => Ok(()),
-        r = device_to_tunnel(device, &tunnel, mtu, stats) => r,
-        r = tunnel_to_device(&tunnel, device, mtu, None, stats) => r,
+        r = device_to_tunnel(device, &tunnel, mtu, meter) => r,
+        r = tunnel_to_device(&tunnel, device, mtu, None, meter) => r,
         r = client_keepalive(&mut tx, &mut rx, period) => r,
     };
     let code = match &result {

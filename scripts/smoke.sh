@@ -2,7 +2,8 @@
 # Real-interface smoke test for macOS / Linux (needs passwordless or cached sudo).
 #   1. `veil probe`: real TUN + ping round trip + clean teardown on SIGTERM.
 #   2. `veil server` + `veil client` on loopback: mTLS handshake, address
-#      assignment, interfaces on both ends, graceful shutdown, no leftovers.
+#      assignment, interfaces on both ends, dashboard API (live session,
+#      rename persisted to server.toml), graceful shutdown, no leftovers.
 # Usage: scripts/smoke.sh [path/to/veil]   (default: target/debug/veil)
 set -euo pipefail
 
@@ -58,6 +59,8 @@ keepalive_secs = 2
 [[peers]]
 device_id = "laptop-01"
 address = "10.10.0.2"
+[admin]
+listen = "127.0.0.1:47480"
 TOML
 cat >"$WORK/client.toml" <<TOML
 server = "127.0.0.1:47443"
@@ -81,6 +84,18 @@ wait_for "$WORK/client.log" "interface ready" 15
 sleep 3 # a few keepalive rounds
 grep -q "keepalive timeout" "$WORK/server.log" "$WORK/client.log" && fail "keepalive failed"
 [[ "$(tunnel_addrs | wc -l)" -ge 2 ]] || fail "expected two tunnel interfaces: $(tunnel_addrs)"
+
+echo "== dashboard"
+API=http://127.0.0.1:47480/api
+curl -fsS http://127.0.0.1:47480/ | grep -q '<title>veil</title>' || fail "dashboard page not served"
+curl -fsS -H 'X-Veil-Request: 1' "$API/network" | grep -q '"online":true' || fail "dashboard does not show the session"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$API/network")
+[[ "$code" == 403 ]] || fail "API without X-Veil-Request returned $code"
+curl -fsS -X PATCH -H 'X-Veil-Request: 1' -H 'Content-Type: application/json' \
+    -d '{"name":"Smoke laptop"}' "$API/devices/laptop-01" | grep -q '"name":"Smoke laptop"' \
+    || fail "rename via API failed"
+grep -q 'name = "Smoke laptop"' "$WORK/server.toml" || fail "rename not persisted to server.toml"
+"$VEIL" check --role server -c "$WORK/server.toml" || fail "rewritten server.toml no longer valid"
 stop "$CLIENT"
 wait_for "$WORK/server.log" "session closed" 10
 stop "$SERVER"

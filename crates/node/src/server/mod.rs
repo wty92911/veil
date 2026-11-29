@@ -1,12 +1,14 @@
 //! Server engine: accept loop, device pump and session supervision.
 
+mod admin;
 mod connection;
 mod handshake;
+mod peers;
 mod routes;
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -14,12 +16,14 @@ use veil_dataplane::PacketDevice;
 use veil_dataplane::packet::inspect;
 use veil_transport::{CloseCode, ServerEndpoint};
 
+pub use admin::{DeviceView, NetworkView, PeerChange, SessionView};
 pub use handshake::ServerPolicy;
+use peers::PeerTable;
 use routes::RouteTable;
 
 use crate::error::NodeError;
 use crate::session::forward_packet;
-use crate::stats::{Stats, bump};
+use crate::stats::{Meter, Stats, bump};
 
 /// How long shutdown waits for sessions and connections to drain.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -27,8 +31,10 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) struct Shared<D> {
     pub(crate) device: Arc<D>,
     pub(crate) policy: ServerPolicy,
+    pub(crate) peers: PeerTable,
     pub(crate) routes: RouteTable,
     pub(crate) stats: Arc<Stats>,
+    pub(crate) started_at: SystemTime,
 }
 
 /// The server engine. Cheap to clone; clones share state.
@@ -59,9 +65,11 @@ impl<D: PacketDevice> ServerNode<D> {
         Self {
             shared: Arc::new(Shared {
                 device,
+                peers: PeerTable::new(policy.initial_peers()),
                 policy,
                 routes: RouteTable::default(),
                 stats: Arc::new(Stats::default()),
+                started_at: SystemTime::now(),
             }),
         }
     }
@@ -148,7 +156,11 @@ async fn device_pump<D: PacketDevice>(shared: &Shared<D>) -> Result<(), NodeErro
             tracing::trace!(%dst, "no session for destination");
             continue;
         };
-        if forward_packet(&route.tunnel, &packet, route.mtu, stats).is_err() {
+        let meter = Meter {
+            node: stats,
+            session: Some(&route.stats),
+        };
+        if forward_packet(&route.tunnel, &packet, route.mtu, meter).is_err() {
             tracing::trace!(%dst, "session closing; packet dropped");
         }
     }

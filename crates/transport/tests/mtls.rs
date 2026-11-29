@@ -187,3 +187,18 @@ async fn graceful_peer_close_is_reported_as_orderly() {
     assert!(read_err.is_orderly_close(), "{read_err:?}");
     assert!(s.recv_frame().await.unwrap_err().is_orderly_close());
 }
+
+#[tokio::test]
+async fn client_issued_by_reloaded_ca_is_accepted() {
+    // `veil keygen --add`: the CA is re-read from PEM later and must issue
+    // certificates that the server (issued by the original CA) accepts.
+    let ca = CertAuthority::generate("veil ca", 1).unwrap();
+    let srv = server(&ca);
+    let addr = srv.local_addr().unwrap();
+    let reloaded = CertAuthority::from_pem(&ca.pem().cert_pem, &ca.pem().key_pem).unwrap();
+    let client_tls = material(&ca, &reloaded.issue_client("macbook", 1).unwrap());
+    let client = ClientEndpoint::new(addr, &client_tls).unwrap();
+    let (c, s) = tokio::join!(client.connect(addr, SERVER_NAME), accept(&srv));
+    c.unwrap();
+    assert_eq!(s.unwrap().peer_id(), "macbook");
+}

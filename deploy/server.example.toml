@@ -15,8 +15,17 @@ keepalive_secs = 15
 [[peers]]
 device_id = "laptop-01"   # must equal the client certificate's SAN
 address   = "10.10.0.2"
+name      = "Laptop"      # optional label for the dashboard
 
 # Optional, platform-neutral interface settings.
 # [interface]
 # name = "utun9"                          # macOS: utunN; Windows: adapter name; Linux: ifname
 # wintun_dll = 'C:\Program Files\veil\wintun.dll'   # Windows only; default: next to veil.exe
+
+# Optional web dashboard (devices, traffic, rename / re-address / add / remove).
+# Edits are written back to this file's [[peers]] (comments are kept).
+# Loopback needs no token; any other address requires one (>= 16 chars),
+# e.g. `openssl rand -hex 24`. Keep this file readable by the server only.
+# [admin]
+# listen = "127.0.0.1:8080"
+# token  = "<openssl rand -hex 24>"

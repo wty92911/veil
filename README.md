@@ -40,6 +40,28 @@ Get-Content C:\ProgramData\veil\veil-client.log -Wait                       # lo
 
 Foreground mode (`veil client -c …` in an elevated console, Ctrl-C to stop) works too.
 
+## Dashboard
+
+Add an `[admin]` section to `server.toml` and open it in a browser:
+
+```toml
+[admin]
+listen = "0.0.0.0:8080"                 # LAN: token required; "127.0.0.1:8080" works without
+token  = "<output of openssl rand -hex 24>"
+```
+
+It shows every device (online state, tunnel IP, platform, endpoint, latency, live rate and
+traffic) and lets you rename a device, change its tunnel IP (it reconnects onto the new
+address), add or remove devices. Edits are written back to `[[peers]]` in `server.toml`,
+keeping your comments. A new device still needs a certificate from the same CA:
+
+```sh
+veil keygen --add --out pki --clients macbook   # uses pki/ca.crt + pki/ca.key
+```
+
+The dashboard speaks plain HTTP: use it on a trusted LAN or through the tunnel
+(`http://10.10.0.1:8080`).
+
 ## Verify
 
 | command | needs root | what it proves |
@@ -49,7 +71,9 @@ Foreground mode (`veil client -c …` in an elevated console, Ctrl-C to stop) wo
 | `just smoke` (Windows: `scripts/smoke.ps1 -Wintun …`) | yes | real TUN ping via probe; server + client handshake, keepalive, graceful shutdown, no leftovers |
 | `just probe` then `ping 10.10.0.2` | yes | interactive version of the probe check |
 
-CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR.
+CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR, and uploads
+release builds as artifacts (`veil-<target>`; the Windows one bundles the pinned `wintun.dll`):
+`gh run download <run-id> -n veil-x86_64-pc-windows-msvc`.
 
 ## Layout
 
@@ -57,6 +81,7 @@ CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR.
 crates/proto      wire formats, control messages, config schema (no IO)
 crates/dataplane  PacketDevice trait, cross-platform TunDevice, in-memory device, IP helpers
 crates/transport  QUIC endpoints, mTLS, datagram tunnel, control stream, keygen, backoff
-crates/node       engine: routing, sessions, keepalive, reconnect, probe
+crates/node       engine: routing, sessions, keepalive, reconnect, probe, live peer table
+crates/admin      dashboard: JSON admin API, embedded web UI, config write-back
 crates/cli        `veil` binary: keygen / check / server / client / probe / service (Windows)
 ```

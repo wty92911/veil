@@ -12,6 +12,9 @@ use thiserror::Error;
 
 use crate::{DEFAULT_TUN_MTU, MAX_TUN_MTU, MIN_TUN_MTU, is_valid_device_id};
 
+mod admin;
+pub use admin::{AdminConfig, MAX_LABEL_LEN, MIN_TOKEN_LEN, is_valid_label};
+
 /// Semantic configuration error.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ConfigError {
@@ -98,6 +101,9 @@ pub struct PeerConfig {
     pub device_id: String,
     /// Tunnel address assigned to this client.
     pub address: Ipv4Addr,
+    /// Human-friendly label shown on the dashboard (see [`is_valid_label`]).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// Full server configuration.
@@ -116,6 +122,9 @@ pub struct ServerConfig {
     /// Allowed clients.
     #[serde(default)]
     pub peers: Vec<PeerConfig>,
+    /// Optional web dashboard / admin API (off when absent).
+    #[serde(default)]
+    pub admin: Option<AdminConfig>,
 }
 
 /// Reconnect backoff settings.
@@ -235,30 +244,65 @@ impl ServerConfig {
     pub fn validate(&self) -> Result<(), ConfigError> {
         self.tunnel.validate()?;
         self.interface.validate()?;
-        let mut ids = HashSet::new();
-        let mut addrs = HashSet::from([self.tunnel.address]);
-        for p in &self.peers {
-            if !is_valid_device_id(&p.device_id) {
-                return Err(invalid("peers.device_id", p.device_id.clone()));
-            }
-            if !ids.insert(p.device_id.as_str()) {
-                return Err(invalid(
-                    "peers.device_id",
-                    format!("duplicate {}", p.device_id),
-                ));
-            }
-            if !is_host_in_subnet(p.address, self.tunnel.address, self.tunnel.prefix_len) {
-                return Err(invalid(
-                    "peers.address",
-                    format!("{} outside tunnel subnet", p.address),
-                ));
-            }
-            if !addrs.insert(p.address) {
-                return Err(invalid("peers.address", format!("duplicate {}", p.address)));
-            }
+        if let Some(admin) = &self.admin {
+            admin.validate()?;
         }
-        Ok(())
+        validate_peers(&self.tunnel, &self.peers)
     }
+}
+
+/// Validates a peer table against the tunnel subnet: unique valid ids, unique
+/// host addresses inside the subnet (never the server's own), valid labels.
+/// Used for the config file and for live edits from the admin API.
+///
+/// # Errors
+/// Returns the first violated constraint.
+pub fn validate_peers(tunnel: &TunnelConfig, peers: &[PeerConfig]) -> Result<(), ConfigError> {
+    let mut ids = HashSet::new();
+    let mut addrs = HashSet::from([tunnel.address]);
+    for p in peers {
+        if !is_valid_device_id(&p.device_id) {
+            return Err(invalid("peers.device_id", p.device_id.clone()));
+        }
+        if !ids.insert(p.device_id.as_str()) {
+            return Err(invalid(
+                "peers.device_id",
+                format!("duplicate {}", p.device_id),
+            ));
+        }
+        if !is_host_in_subnet(p.address, tunnel.address, tunnel.prefix_len) {
+            return Err(invalid(
+                "peers.address",
+                format!("{} outside tunnel subnet", p.address),
+            ));
+        }
+        if !addrs.insert(p.address) {
+            let what = if p.address == tunnel.address {
+                "is the server address"
+            } else {
+                "is already assigned"
+            };
+            return Err(invalid("peers.address", format!("{} {what}", p.address)));
+        }
+        if p.name.as_deref().is_some_and(|n| !is_valid_label(n)) {
+            return Err(invalid(
+                "peers.name",
+                format!("1..={MAX_LABEL_LEN} printable characters"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// First free host address in the tunnel subnet (server and `peers` excluded).
+#[must_use]
+pub fn next_free_address(tunnel: &TunnelConfig, peers: &[PeerConfig]) -> Option<Ipv4Addr> {
+    let mask = prefix_mask(tunnel.prefix_len);
+    let net = u32::from(tunnel.address) & mask;
+    let used: HashSet<Ipv4Addr> = peers.iter().map(|p| p.address).collect();
+    (net.saturating_add(1)..(net | !mask))
+        .map(Ipv4Addr::from)
+        .find(|a| *a != tunnel.address && !used.contains(a))
 }
 
 impl ClientConfig {

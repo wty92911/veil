@@ -1,0 +1,31 @@
+[package]
+name = "veil-admin"
+description = "veil server dashboard: JSON admin API, live peer edits persisted to server.toml, embedded web UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+veil-proto.workspace = true
+veil-dataplane.workspace = true
+veil-node.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+veil-transport.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+toml.workspace = true
+
+[lints]
+workspace = true

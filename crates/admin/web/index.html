@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>veil</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <div class="brand">
+        <img src="/icon.svg" alt="" width="24" height="24">
+        <span class="brand-name">veil</span>
+        <span class="brand-meta" id="server-meta"></span>
+      </div>
+      <div class="live" id="live" data-state="connecting">
+        <span class="dot"></span><span id="live-text"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="stats" aria-label="overview">
+      <div class="stat">
+        <div class="stat-label" data-i18n="online"></div>
+        <div class="stat-value"><span id="st-online">–</span><span class="stat-sub" id="st-total"></span></div>
+      </div>
+      <div class="stat">
+        <div class="stat-label" data-i18n="throughput"></div>
+        <div class="stat-value rate">
+          <span><span class="arrow down">↓</span><span id="st-down">–</span></span>
+          <span><span class="arrow up">↑</span><span id="st-up">–</span></span>
+        </div>
+      </div>
+      <div class="stat">
+        <div class="stat-label" data-i18n="transferred"></div>
+        <div class="stat-value rate">
+          <span><span class="arrow down">↓</span><span id="st-down-total">–</span></span>
+          <span><span class="arrow up">↑</span><span id="st-up-total">–</span></span>
+        </div>
+      </div>
+      <div class="stat">
+        <div class="stat-label" data-i18n="uptime"></div>
+        <div class="stat-value"><span id="st-uptime">–</span></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 data-i18n="devices"></h2>
+          <p class="panel-sub" id="subnet-line"></p>
+        </div>
+        <button class="btn primary" id="add-btn" type="button" data-i18n="addDevice"></button>
+      </div>
+      <div class="table" role="table">
+        <div class="row head" role="row">
+          <div role="columnheader" data-i18n="colDevice"></div>
+          <div role="columnheader" data-i18n="colAddress"></div>
+          <div role="columnheader" data-i18n="colPlatform"></div>
+          <div role="columnheader" data-i18n="colLatency"></div>
+          <div role="columnheader" data-i18n="colRate"></div>
+          <div role="columnheader" data-i18n="colTraffic"></div>
+          <div role="columnheader" data-i18n="colStatus"></div>
+          <div role="columnheader"></div>
+        </div>
+        <div id="rows"></div>
+      </div>
+      <div class="empty" id="empty" hidden>
+        <p data-i18n="emptyTitle"></p>
+        <p class="muted" data-i18n="emptyBody"></p>
+      </div>
+    </section>
+    <p class="foot muted" id="foot"></p>
+  </main>
+
+  <dialog id="edit-dialog" class="dialog">
+    <form method="dialog" id="edit-form" novalidate>
+      <h3 id="edit-title"></h3>
+      <p class="muted mono" id="edit-id"></p>
+      <label class="field">
+        <span data-i18n="fieldName"></span>
+        <input name="name" id="edit-name" maxlength="64" autocomplete="off">
+      </label>
+      <label class="field">
+        <span data-i18n="fieldAddress"></span>
+        <input name="address" id="edit-address" class="mono" inputmode="decimal" autocomplete="off" required>
+        <small class="hint" id="edit-hint"></small>
+      </label>
+      <p class="form-error" id="edit-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn danger-ghost" type="button" id="edit-remove" data-i18n="remove"></button>
+        <span class="spacer"></span>
+        <button class="btn" type="button" value="cancel" data-close data-i18n="cancel"></button>
+        <button class="btn primary" type="submit" data-i18n="save"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="add-dialog" class="dialog">
+    <form method="dialog" id="add-form" novalidate>
+      <h3 data-i18n="addDevice"></h3>
+      <label class="field">
+        <span data-i18n="fieldId"></span>
+        <input name="device_id" id="add-id" class="mono" maxlength="64" autocomplete="off" required>
+        <small class="hint" data-i18n="idHint"></small>
+      </label>
+      <label class="field">
+        <span data-i18n="fieldName"></span>
+        <input name="name" id="add-name" maxlength="64" autocomplete="off">
+      </label>
+      <label class="field">
+        <span data-i18n="fieldAddress"></span>
+        <input name="address" id="add-address" class="mono" inputmode="decimal" autocomplete="off">
+        <small class="hint" data-i18n="addressAuto"></small>
+      </label>
+      <p class="form-error" id="add-error" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn" type="button" data-close data-i18n="cancel"></button>
+        <button class="btn primary" type="submit" data-i18n="add"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="added-dialog" class="dialog">
+    <form method="dialog">
+      <h3 data-i18n="addedTitle"></h3>
+      <p data-i18n="addedBody"></p>
+      <pre class="code" id="added-cmd"></pre>
+      <div class="dialog-actions">
+        <button class="btn" type="button" id="copy-cmd" data-i18n="copy"></button>
+        <span class="spacer"></span>
+        <button class="btn primary" type="submit" data-i18n="done"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="token-dialog" class="dialog">
+    <form method="dialog" id="token-form">
+      <h3 data-i18n="tokenTitle"></h3>
+      <p class="muted" data-i18n="tokenBody"></p>
+      <label class="field">
+        <span>Token</span>
+        <input type="password" id="token-input" class="mono" autocomplete="current-password" required>
+      </label>
+      <p class="form-error" id="token-error" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn primary" type="submit" data-i18n="signIn"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
