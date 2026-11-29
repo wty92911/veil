@@ -11,9 +11,9 @@ const SYSTEM: &str = "*S-1-5-18:F";
 const ADMINISTRATORS: &str = "*S-1-5-32-544:F";
 
 pub(super) fn fix_hint(path: &Path) -> String {
+    let p = path.display();
     format!(
-        "icacls \"{}\" /inheritance:r /grant:r {SYSTEM} {ADMINISTRATORS}",
-        path.display()
+        "icacls \"{p}\" /reset && icacls \"{p}\" /inheritance:r /grant:r {SYSTEM} {ADMINISTRATORS}"
     )
 }
 
@@ -29,19 +29,27 @@ fn current_user() -> Option<String> {
     })
 }
 
-fn restrict(path: &Path) -> std::io::Result<()> {
-    let mut cmd = Command::new("icacls");
-    cmd.arg(path)
-        .args(["/inheritance:r", "/grant:r", SYSTEM, ADMINISTRATORS]);
-    if let Some(user) = current_user() {
-        cmd.arg(user);
-    }
+fn icacls_ok(cmd: &mut Command) -> std::io::Result<()> {
     let status = cmd.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
     if status.success() {
         Ok(())
     } else {
         Err(std::io::Error::other("icacls failed to restrict key file"))
     }
+}
+
+/// Replaces the whole DACL: `/reset` drops every explicit ACE (e.g. an
+/// earlier grant to Users), then inheritance is removed and only SYSTEM,
+/// Administrators and the current user are granted access.
+fn restrict(path: &Path) -> std::io::Result<()> {
+    icacls_ok(Command::new("icacls").arg(path).arg("/reset"))?;
+    let mut cmd = Command::new("icacls");
+    cmd.arg(path)
+        .args(["/inheritance:r", "/grant:r", SYSTEM, ADMINISTRATORS]);
+    if let Some(user) = current_user() {
+        cmd.arg(user);
+    }
+    icacls_ok(&mut cmd)
 }
 
 pub(super) fn write_secret(path: &Path, contents: &[u8]) -> std::io::Result<()> {
