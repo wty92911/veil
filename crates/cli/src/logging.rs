@@ -14,10 +14,7 @@ pub fn init(filter: &str, file: Option<&Path>) -> Result<()> {
         .with_env_filter(filter)
         .with_target(true);
     let result = match file {
-        // Colours only for humans; redirected output (launchd, CI) stays plain.
-        None => builder
-            .with_ansi(std::io::stderr().is_terminal())
-            .try_init(),
+        None => builder.with_ansi(use_colour()).try_init(),
         Some(path) => {
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir)
@@ -35,4 +32,11 @@ pub fn init(filter: &str, file: Option<&Path>) -> Result<()> {
         }
     };
     result.map_err(|e| anyhow::anyhow!("logging init: {e}"))
+}
+
+/// Colours only for humans: redirected output (launchd, services, CI) stays plain, and a
+/// legacy Windows console (PowerShell 5.1 / conhost) gets them only if VT processing can be
+/// switched on, otherwise it would print raw escape codes. `None` = not Windows, always fine.
+fn use_colour() -> bool {
+    std::io::stderr().is_terminal() && anstyle_query::windows::enable_ansi_colors().unwrap_or(true)
 }

@@ -27,6 +27,8 @@ thiserror = "2"
 anyhow = "1"
 # structured logging
 tracing = "0.1"
+# Enables ANSI (VT) processing on legacy Windows consoles; already pulled in by clap.
+anstyle-query = "1.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # config + cli
 serde = { version = "1", features = ["derive"] }
