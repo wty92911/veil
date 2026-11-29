@@ -49,7 +49,9 @@ Foreground mode (`veil client -c …` in an elevated console, Ctrl-C to stop) wo
 | `just smoke` (Windows: `scripts/smoke.ps1 -Wintun …`) | yes | real TUN ping via probe; server + client handshake, keepalive, graceful shutdown, no leftovers |
 | `just probe` then `ping 10.10.0.2` | yes | interactive version of the probe check |
 
-CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR.
+CI runs the gate and the smoke tests on macOS, Windows and Linux for every PR, and uploads
+release builds as artifacts (`veil-<target>`; the Windows one bundles the pinned `wintun.dll`):
+`gh run download <run-id> -n veil-x86_64-pc-windows-msvc`.
 
 ## Layout
 

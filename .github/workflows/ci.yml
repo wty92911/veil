@@ -95,3 +95,49 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/smoke.ps1 -Wintun target\debug\wintun.dll
+
+  package:
+    name: package (${{ matrix.target }})
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: rustup toolchain install && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - name: build (release)
+        run: cargo build -p veil-cli --release --locked
+      - name: stage (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/veil dist/
+          cp deploy/*.example.toml dist/
+      - name: stage (Windows, bundles pinned Wintun)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'wintun.zip'
+          Invoke-WebRequest $env:WINTUN_URL -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:WINTUN_SHA256) { throw "wintun checksum mismatch: $hash" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'wintun\bin\amd64\wintun.dll') dist\
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'wintun\LICENSE.txt') dist\wintun-LICENSE.txt
+          Copy-Item target\release\veil.exe dist\
+          Copy-Item deploy\*.example.toml dist\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: veil-${{ matrix.target }}
+          path: dist/
+          retention-days: 14
