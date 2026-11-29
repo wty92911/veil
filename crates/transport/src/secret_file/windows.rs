@@ -1,4 +1,5 @@
-//! Windows: explicit DACL via `icacls`, verified via `Get-Acl` SDDL.
+//! Windows: explicit DACL via `icacls`, verified by reading the SDDL back
+//! with `icacls /save` (locale-independent; no PowerShell dependency).
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -48,36 +49,53 @@ pub(super) fn write_secret(path: &Path, contents: &[u8]) -> std::io::Result<()> 
     restrict(path)
 }
 
+/// Reads the DACL of `path` as SDDL via `icacls <path> /save <tmp>`.
+/// The save file is UTF-16LE: a line with the file name, then the SDDL.
+fn read_sddl(path: &Path) -> Result<String, String> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let save = std::env::temp_dir().join(format!("veil-acl-{}-{nonce}.txt", std::process::id()));
+    let status = Command::new("icacls")
+        .arg(path)
+        .arg("/save")
+        .arg(&save)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&save);
+    let _ = std::fs::remove_file(&save);
+    if !status.success() {
+        return Err(format!("icacls /save failed ({status})"));
+    }
+    let bytes = bytes.map_err(|e| e.to_string())?;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .filter_map(|c| <[u8; 2]>::try_from(c).ok())
+        .map(u16::from_le_bytes)
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    text.lines()
+        .map(|l| l.trim_start_matches('\u{feff}').trim())
+        .find(|l| l.starts_with("D:") || l.starts_with("O:"))
+        .map(str::to_owned)
+        .ok_or_else(|| "no SDDL in icacls output".to_owned())
+}
+
 pub(super) fn check_secret(path: &Path) -> Result<(), TransportError> {
-    let failed = |detail: String| TransportError::PermissionCheck {
-        path: path.to_path_buf(),
-        detail,
-    };
     if !path.is_file() {
         return Err(TransportError::ReadFile {
             path: path.to_path_buf(),
             source: std::io::Error::from(std::io::ErrorKind::NotFound),
         });
     }
-    // The path travels via the environment, never through the command text.
-    let out = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-Acl -LiteralPath $env:VEIL_SECRET_PATH).Sddl",
-        ])
-        .env("VEIL_SECRET_PATH", path)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| failed(e.to_string()))?;
-    if !out.status.success() {
-        return Err(failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    let sddl = String::from_utf8_lossy(&out.stdout);
-    if grants_broad_access(sddl.trim()) {
+    let sddl = read_sddl(path).map_err(|detail| TransportError::PermissionCheck {
+        path: path.to_path_buf(),
+        detail,
+    })?;
+    if grants_broad_access(&sddl) {
         return Err(TransportError::KeyPermissions {
             path: path.to_path_buf(),
             fix: fix_hint(path),

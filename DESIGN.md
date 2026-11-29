@@ -184,7 +184,7 @@ pub trait PacketDevice: Send + Sync + 'static {
 | 关注点 | 平台中立接口 | macOS | Windows | Linux |
 | --- | --- | --- | --- | --- |
 | 虚拟网卡 | `dataplane::TunDevice` / `TunConfig`（`tun/options.rs`） | `utun`（名称须为 `utunN`，`tun-rs` 处理 4 字节头） | Wintun（需 `wintun.dll`，可配 `interface.wintun_dll`） | `/dev/net/tun`，`IFF_NO_PI`，关闭 offload |
-| 私钥保护 | `transport::secret_file::{write_secret, check_secret}` | 文件模式 `0600` | `icacls` 设置去继承 DACL（SYSTEM / Administrators / 当前用户），`Get-Acl` 读回 SDDL 校验；全部用 SID，不受系统语言影响；无法校验时 fail-closed | 同 macOS |
+| 私钥保护 | `transport::secret_file::{write_secret, check_secret}` | 文件模式 `0600` | `icacls` 设置去继承 DACL（SYSTEM / Administrators / 当前用户），`icacls /save` 读回 SDDL 校验（不依赖 PowerShell）；全部用 SID，不受系统语言影响；无法校验时 fail-closed | 同 macOS |
 | 进程宿主 | `cli::platform` + `run::run_role(role, config, CancellationToken)` | launchd（`deploy/*.plist`），SIGTERM | Windows 服务（`veil service install/uninstall`，SCM Stop/Shutdown → 取消令牌），控制台 Ctrl-C/Close | systemd（待补模板），SIGTERM |
 | 权限提示 | `dataplane::PRIVILEGE_HINT` | `sudo` | 管理员 / 服务 | `sudo` / `CAP_NET_ADMIN` |
 

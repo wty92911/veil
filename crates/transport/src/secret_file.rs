@@ -4,7 +4,8 @@
 //! * Unix: file mode `0600`.
 //! * Windows: explicit DACL (no inheritance) for `SYSTEM`, `Administrators`
 //!   and the current user, applied with `icacls` and verified by reading the
-//!   SDDL back. SIDs are used throughout so it works on localized systems.
+//!   SDDL back (`icacls /save`). SIDs are used throughout so it works on
+//!   localized systems.
 
 mod sddl;
 #[cfg(unix)]
