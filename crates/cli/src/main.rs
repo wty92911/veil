@@ -41,6 +41,10 @@ enum Command {
         /// Comma-separated client device ids.
         #[arg(long, value_delimiter = ',', required = true)]
         clients: Vec<String>,
+        /// Issue only the given clients from the existing CA in `--out`
+        /// (`ca.crt` + `ca.key`), e.g. for a device added on the dashboard.
+        #[arg(long)]
+        add: bool,
         /// Certificate validity in days.
         #[arg(long, default_value_t = 825)]
         days: i64,
@@ -120,12 +124,14 @@ async fn dispatch(command: Command) -> Result<()> {
             clients,
             days,
             force,
+            add,
         } => keygen::run(&keygen::Options {
             out,
             server_name,
             clients,
             days,
             force,
+            add,
         }),
         Command::Server { config } => {
             run::run_role(run::Role::Server, &config, platform::shutdown_on_signal()).await

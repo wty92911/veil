@@ -99,7 +99,35 @@ async fn server(path: &Path, cancel: CancellationToken) -> Result<()> {
         Arc::new(device),
         ServerPolicy::new(cfg.tunnel.clone(), &cfg.peers),
     );
-    node.run(endpoint, cancel).await?;
+    let dashboard = match &cfg.admin {
+        Some(admin) => {
+            let listener = veil_admin::bind(admin)
+                .await
+                .with_context(|| format!("binding dashboard on {}", admin.listen))?;
+            let store = veil_admin::ConfigStore::new(path);
+            Some((
+                listener,
+                veil_admin::router(Arc::new(node.clone()), store, admin),
+            ))
+        }
+        None => None,
+    };
+    // The dashboard lives exactly as long as the engine.
+    let dashboard_cancel = cancel.child_token();
+    let engine = async {
+        let result = node.run(endpoint, cancel).await;
+        dashboard_cancel.cancel();
+        result
+    };
+    let web = async {
+        if let Some((listener, app)) = dashboard
+            && let Err(e) = veil_admin::serve(listener, app, dashboard_cancel.clone()).await
+        {
+            tracing::error!(error = %e, "dashboard stopped");
+        }
+    };
+    let (result, ()) = tokio::join!(engine, web);
+    result?;
     Ok(())
 }
 

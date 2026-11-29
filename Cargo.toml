@@ -15,6 +15,7 @@ veil-proto = { path = "crates/proto" }
 veil-dataplane = { path = "crates/dataplane" }
 veil-transport = { path = "crates/transport" }
 veil-node = { path = "crates/node" }
+veil-admin = { path = "crates/admin" }
 
 # async runtime + structured cancellation
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
@@ -39,11 +40,20 @@ quinn = { version = "0.11", default-features = false, features = ["runtime-tokio
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
 rustls-pki-types = { version = "1.16", features = ["std"] }
 # certificate generation (keygen) and peer-certificate identity extraction
-rcgen = "0.14"
+# `x509-parser` lets `veil keygen --add` re-load an existing CA to issue more clients.
+rcgen = { version = "0.14", features = ["x509-parser"] }
 time = "0.3"
 x509-parser = "0.18"
 # cross-platform TUN (macOS utun, Windows Wintun, Linux tun) with async support
 tun-rs = { version = "2.8", features = ["async"] }
+# admin dashboard: small HTTP/1 API + embedded static page (tokio-native)
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+serde_json = "1"
+# rewrite `[[peers]]` in server.toml while keeping the user's comments/layout
+toml_edit = "0.23"
+# admin API tests drive the router in-process
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 # Windows service host (SCM integration) for `veil service`
 windows-service = "0.8"
 

@@ -68,6 +68,11 @@ impl<'a> Reader<'a> {
         String::from_utf8(head.to_vec()).map_err(|_| DecodeError::InvalidUtf8)
     }
 
+    /// `true` once every byte has been consumed.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
     /// Fails if any bytes remain.
     pub(crate) fn finish(self) -> Result<(), DecodeError> {
         if self.buf.is_empty() {

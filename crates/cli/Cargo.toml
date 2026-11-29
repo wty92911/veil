@@ -16,6 +16,7 @@ veil-proto.workspace = true
 veil-dataplane.workspace = true
 veil-transport.workspace = true
 veil-node.workspace = true
+veil-admin.workspace = true
 anstyle-query.workspace = true
 anyhow.workspace = true
 clap.workspace = true

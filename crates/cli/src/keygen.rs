@@ -1,5 +1,6 @@
-//! `veil keygen`: write a fresh PKI to disk (keys owner-only, see
-//! `veil_transport::secret_file`).
+//! `veil keygen`: write a fresh PKI to disk, or (`--add`) issue more client
+//! certificates from an existing CA. Keys are owner-only, see
+//! `veil_transport::secret_file`.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,7 @@ pub struct Options {
     pub clients: Vec<String>,
     pub days: i64,
     pub force: bool,
+    pub add: bool,
 }
 
 fn write_file(path: &Path, contents: &str, secret: bool, force: bool) -> Result<()> {
@@ -54,6 +56,14 @@ pub fn run(opts: &Options) -> Result<()> {
             bail!("client id {id:?} collides with another certificate file");
         }
     }
+    if opts.add {
+        let ca = load_ca(&opts.out)?;
+        for id in &opts.clients {
+            write_pair(&opts.out, id, &ca.issue_client(id, opts.days)?, opts.force)?;
+        }
+        report_added(opts);
+        return Ok(());
+    }
     std::fs::create_dir_all(&opts.out)
         .with_context(|| format!("creating {}", opts.out.display()))?;
 
@@ -66,6 +76,26 @@ pub fn run(opts: &Options) -> Result<()> {
     }
     report(opts);
     Ok(())
+}
+
+/// Loads `ca.crt` / `ca.key` from `dir`; the key must be owner-only.
+fn load_ca(dir: &Path) -> Result<CertAuthority> {
+    let (cert, key) = (dir.join("ca.crt"), dir.join("ca.key"));
+    secret_file::check_secret(&key)?;
+    let read =
+        |p: &Path| std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()));
+    CertAuthority::from_pem(&read(&cert)?, &read(&key)?)
+        .with_context(|| format!("loading CA from {}", dir.display()))
+}
+
+// User-facing command output (AGENTS.md §2: cli may print results).
+#[allow(clippy::print_stdout)]
+fn report_added(opts: &Options) {
+    println!("issued from the CA in {}:", opts.out.display());
+    for id in &opts.clients {
+        println!("  {id}.crt / {id}.key");
+    }
+    println!("copy ca.crt plus these files to the device");
 }
 
 // User-facing command output (AGENTS.md §2: cli may print results).

@@ -26,6 +26,10 @@ pub enum CloseCode {
     ProtocolError = 3,
     /// A newer session for the same device replaced this one.
     Replaced = 4,
+    /// The server's peer table changed (e.g. new address); reconnect.
+    Reconfigured = 5,
+    /// The device was removed from the server's peer table.
+    Revoked = 6,
 }
 
 /// One established, mutually authenticated QUIC connection.
@@ -65,6 +69,12 @@ impl Tunnel {
     #[must_use]
     pub fn remote_addr(&self) -> SocketAddr {
         self.conn.remote_address()
+    }
+
+    /// Current smoothed round-trip time estimate.
+    #[must_use]
+    pub fn rtt(&self) -> std::time::Duration {
+        self.conn.rtt()
     }
 
     /// Process-unique connection id.

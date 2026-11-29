@@ -37,12 +37,15 @@ check_forbidden() {
     done
 }
 
-# --- 2. layering: dependencies only flow cli -> node -> {transport, dataplane} -> proto ---
-check_forbidden proto     tokio tokio-util quinn rustls tun-rs anyhow \
+# --- 2. layering: cli -> admin -> node -> {transport, dataplane} -> proto ---
+WEB="axum serde_json toml_edit veil-admin"
+check_forbidden proto     tokio tokio-util quinn rustls tun-rs anyhow $WEB \
                           veil-dataplane veil-transport veil-node
-check_forbidden dataplane quinn rustls rcgen anyhow veil-transport veil-node
-check_forbidden transport tun-rs anyhow veil-dataplane veil-node
-check_forbidden node      anyhow clap tun-rs quinn rustls
+check_forbidden dataplane quinn rustls rcgen anyhow $WEB veil-transport veil-node
+check_forbidden transport tun-rs anyhow $WEB veil-dataplane veil-node
+check_forbidden node      anyhow clap tun-rs quinn rustls $WEB
+# the dashboard only sees the engine's views, never sockets, TLS or devices
+check_forbidden admin     anyhow clap tun-rs quinn rustls rcgen veil-transport
 
 # --- 3. every crate inherits workspace lints ---
 for manifest in "$ROOT"/crates/*/Cargo.toml; do

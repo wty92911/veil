@@ -67,6 +67,23 @@ impl CertAuthority {
         })
     }
 
+    /// Loads an existing CA (PEM certificate and PKCS#8 key) to issue more
+    /// leaf certificates under it.
+    ///
+    /// # Errors
+    /// Fails if either PEM cannot be parsed.
+    pub fn from_pem(cert_pem: &str, key_pem: &str) -> Result<Self, TransportError> {
+        let key = KeyPair::from_pem(key_pem)?;
+        let issuer = Issuer::from_ca_cert_pem(cert_pem, key)?;
+        Ok(Self {
+            issuer,
+            pem: PemPair {
+                cert_pem: cert_pem.to_owned(),
+                key_pem: key_pem.to_owned(),
+            },
+        })
+    }
+
     /// The CA's own certificate and key.
     #[must_use]
     pub fn pem(&self) -> &PemPair {
@@ -125,5 +142,21 @@ mod tests {
         let der = CertificateDer::from_pem_slice(leaf.cert_pem.as_bytes()).unwrap();
         assert_eq!(device_id_from_cert(&der).as_deref(), Some("laptop-01"));
         assert!(format!("{leaf:?}").find("PRIVATE").is_none());
+    }
+
+    #[test]
+    fn reloaded_ca_issues_certs_that_chain_to_the_original() {
+        use crate::tls::TlsMaterial;
+        let ca = CertAuthority::generate("veil test ca", 1).unwrap();
+        let again = CertAuthority::from_pem(&ca.pem().cert_pem, &ca.pem().key_pem).unwrap();
+        let leaf = again.issue_client("macbook", 1).unwrap();
+        // Same CA cert => a client cert from the reloaded CA must verify.
+        TlsMaterial::from_pem(
+            ca.pem().cert_pem.as_bytes(),
+            leaf.cert_pem.as_bytes(),
+            leaf.key_pem.as_bytes(),
+        )
+        .unwrap();
+        assert!(CertAuthority::from_pem("junk", &ca.pem().key_pem).is_err());
     }
 }

@@ -16,6 +16,9 @@ pub const LEN_PREFIX: usize = 4;
 /// Maximum length of a human-readable reject reason.
 pub const MAX_REASON_LEN: usize = 512;
 
+/// Maximum length of [`HandshakeReq::client_info`].
+pub const MAX_CLIENT_INFO_LEN: usize = 64;
+
 const TAG_HANDSHAKE_REQ: u8 = 0x01;
 const TAG_HANDSHAKE_RESP: u8 = 0x02;
 const TAG_HANDSHAKE_REJECT: u8 = 0x03;
@@ -31,6 +34,10 @@ pub struct HandshakeReq {
     pub device_id: String,
     /// Inner MTU the client would like to use.
     pub requested_mtu: u16,
+    /// Free-form platform description (e.g. `macos/aarch64 veil 0.1.0`),
+    /// shown on the server dashboard. Optional trailing field: empty means
+    /// "not sent", which keeps the encoding identical to older clients.
+    pub client_info: String,
 }
 
 /// Server → client: successful handshake.
@@ -92,6 +99,9 @@ impl ControlMessage {
                 out.put_u16(m.version);
                 put_short_str(out, &m.device_id);
                 out.put_u16(m.requested_mtu);
+                if !m.client_info.is_empty() {
+                    put_short_str(out, &m.client_info);
+                }
             }
             Self::HandshakeResp(m) => {
                 out.put_u8(TAG_HANDSHAKE_RESP);
@@ -184,10 +194,20 @@ fn decode_req(r: &mut Reader<'_>) -> Result<HandshakeReq, DecodeError> {
         return Err(DecodeError::InvalidField("device_id"));
     }
     let requested_mtu = r.u16()?;
+    let client_info = if r.is_empty() {
+        String::new()
+    } else {
+        let info = r.short_str(MAX_CLIENT_INFO_LEN)?;
+        if !is_valid_client_info(&info) {
+            return Err(DecodeError::InvalidField("client_info"));
+        }
+        info
+    };
     Ok(HandshakeReq {
         version,
         device_id,
         requested_mtu,
+        client_info,
     })
 }
 
@@ -210,6 +230,14 @@ fn decode_resp(r: &mut Reader<'_>) -> Result<HandshakeResp, DecodeError> {
         effective_mtu,
         keepalive_secs,
     })
+}
+
+/// `client_info` must be non-empty printable ASCII (it is rendered verbatim).
+#[must_use]
+pub fn is_valid_client_info(info: &str) -> bool {
+    !info.is_empty()
+        && info.len() <= MAX_CLIENT_INFO_LEN
+        && info.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
 }
 
 #[cfg(test)]

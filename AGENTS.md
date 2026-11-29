@@ -11,10 +11,11 @@
 
 ## 1. 架构约束
 
-- **严格分层**（依赖只能自上而下：`cli → node → {transport, dataplane} → proto`）：
+- **严格分层**（依赖只能自上而下：`cli → admin → node → {transport, dataplane} → proto`）：
   - `proto` 禁止依赖 `tokio`、`quinn` 或任何 IO/网络库。
   - `transport` 禁止感知 `utun` 或 `dataplane`。
   - `dataplane` 禁止感知 QUIC 或 `transport`。
+  - `admin` 只能通过 `node` 的视图与 `set_peers` 工作，禁止依赖 `veil-transport`、`quinn`、`rustls`、`tun-rs`；`node` 及以下禁止依赖 Web 相关库（`axum` 等）。
   - `cli` 只做参数解析、配置加载与组装，禁止包含业务逻辑。
 - macOS `utun` 的 4 字节地址族头只能出现在 `dataplane` 的 utun 实现内部。
 - **平台抽象**（macOS / Windows / Linux 共用一套类型，见 `DESIGN.md` §6）：
@@ -39,7 +40,8 @@
   - 有界 channel 优先；如用无界 channel 必须注释说明为何不会无限增长。
 - **unsafe**：workspace 级 `deny`。仅允许在 FFI 边界局部 `#[allow(unsafe_code, reason = "...")]`：`dataplane` 的设备 FFI，以及 `cli/src/platform/windows_service.rs` 中由 `define_windows_service!` 生成的 SCM 回调。手写的 `unsafe` 块前必须有 `// SAFETY:` 注释（`clippy::undocumented_unsafe_blocks` 强制）。
 - **日志**：禁止 `println!` / `eprintln!` / `dbg!`，统一用 `tracing`；仅 `cli` 中面向用户的输出（如 `keygen` 结果）可局部 allow。
-- **密钥材料**：私钥、证书路径不得打印到 `info!` 以上日志；私钥内容永远不得打印。私钥文件只能通过 `veil_transport::secret_file` 写入与校验。
+- **密钥材料**：私钥、证书路径不得打印到 `info!` 以上日志；私钥内容永远不得打印。私钥文件只能通过 `veil_transport::secret_file` 写入与校验。`[admin] token` 同样不得打印（`AdminConfig` 的 `Debug` 已脱敏）。
+- **面板**：所有 `/api` 写操作必须「校验 → 写盘 → 生效」，写盘失败不得改变运行态；前端禁止 `innerHTML` 拼接不可信数据，禁止引入第三方脚本/CDN（CSP 为 `default-src 'none'`）。
 
 ## 3. 测试要求
 
